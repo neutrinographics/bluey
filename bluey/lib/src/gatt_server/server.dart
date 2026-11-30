@@ -175,7 +175,8 @@ abstract class Server {
   /// override the adapter name.
   /// [services] - Service UUIDs to include in the advertisement.
   /// [manufacturerData] - Manufacturer-specific data.
-  /// [timeout] - Stop advertising after this duration.
+  /// [timeout] - Stop advertising after this duration. A zero or negative
+  /// timeout means no limit, as `null` does.
   /// [mode] - Advertising mode (Android only). Controls the advertising
   /// interval and power consumption. Ignored on iOS, which manages
   /// intervals automatically. When `null` the platform applies its default.

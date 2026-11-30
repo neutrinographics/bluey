@@ -290,13 +290,9 @@ class BlueyServer implements Server {
       }
     });
 
-    // I333: invalidate on any non-`on` adapter state. The platform
-    // stream emits the platform-interface enum; map to the domain enum
-    // before deciding so the carried [triggeringState] surfaces as the
-    // domain type. Errors surfaced by the platform stream are treated
-    // as invalidation with `unknown` as the triggering state — we
-    // don't know the real adapter state, so the conservative choice
-    // is to kill the server and force the consumer to recreate.
+    // I333: any adapter state but `on` invalidates the server; an error
+    // on the stream does too, as `unknown`, since the real state is not
+    // known and a consumer must recreate the server either way.
     _stateSubscription = _platform.stateStream.listen((platformState) {
       final domainState = _mapPlatformState(platformState);
       if (domainState != BluetoothState.on) {
@@ -607,12 +603,9 @@ class BlueyServer implements Server {
     // advertising. The Future is cached and completes only once.
     await _controlServiceReady;
 
-    // Wait for any user-initiated addService calls still in flight so a
-    // central connecting after advertising starts sees the full GATT
-    // tree. Failures are reported via the original addService Future;
-    // here we just need to let the in-flight call settle before
-    // advertising. Snapshot the list because addService removes from
-    // _pendingServiceAdds in its finally block.
+    // So a central that connects once advertising starts sees the whole
+    // GATT tree; each add reports its own failure. A snapshot, since each
+    // add removes itself when it settles.
     final pending = List<Future<void>>.from(_pendingServiceAdds);
     for (final f in pending) {
       try {
@@ -622,6 +615,8 @@ class BlueyServer implements Server {
       }
     }
 
+    // A disposal during the waits already stopped; nothing would stop this.
+    _ensureValid();
     final ask = AdvertisingAsk(
       content: AdvertisedContent(
         name: name,
@@ -632,7 +627,7 @@ class BlueyServer implements Server {
         manufacturerData: manufacturerData,
       ),
       mode: mode,
-      timeLimit: timeout,
+      timeLimit: _timeLimitOf(timeout),
     );
     if (await _advertising.start(ask) case Left(:final value)) {
       throw _advertisingFailureAsException(value);
@@ -644,6 +639,11 @@ class BlueyServer implements Server {
       data: {'name': name, 'serviceCount': services?.length ?? 0},
     );
   }
+
+  /// A zero or negative timeout has always meant no limit, as the platform
+  /// read it when it kept the timeout.
+  static Duration? _timeLimitOf(Duration? timeout) =>
+      timeout != null && timeout > Duration.zero ? timeout : null;
 
   @override
   Future<void> stopAdvertising() async {

@@ -180,7 +180,7 @@ void main() {
     // M2 — when the platform rejects startAdvertising, the state
     // machine must roll back to `idle`. The emitted events on
     // `bluey.events` should be Starting → Stopped with no intervening
-    // Started; the rethrow must surface to the caller.
+    // Started; the failure must surface to the caller as a BlueyException.
     test('rolls back to idle when platform start fails', () async {
       final server = bluey.server()!;
       final events = <BlueyEvent>[];
@@ -388,6 +388,60 @@ void main() {
       expect(first.advertisingState, AdvertisingState.advertising);
       expect(fakePlatform.advertiseConfig?.name, 'second');
     });
+
+    test('a server disposed while its start waits on the control service '
+        'never starts the radio', () async {
+      // arrange
+      fakePlatform.holdNextAddService();
+      final server = bluey.server()!;
+      final started = server.startAdvertising(name: 'a');
+      await pumpEventQueue();
+
+      // act
+      await server.dispose();
+      fakePlatform.resolveHeldAddService();
+
+      // assert
+      await expectLater(started, throwsA(isA<StaleHandleException>()));
+      expect(fakePlatform.startsAsked, 0);
+      expect(fakePlatform.isAdvertising, isFalse);
+    });
+
+    test('a server whose Bluey is disposed while its start waits on the '
+        'control service never starts the radio', () async {
+      // arrange
+      fakePlatform.holdNextAddService();
+      final server = bluey.server()!;
+      final started = server.startAdvertising(name: 'a');
+      await pumpEventQueue();
+
+      // act
+      await bluey.dispose();
+      fakePlatform.resolveHeldAddService();
+
+      // assert
+      await expectLater(started, throwsA(isA<StaleHandleException>()));
+      expect(fakePlatform.startsAsked, 0);
+      expect(fakePlatform.isAdvertising, isFalse);
+    });
+
+    for (final timeout in [Duration.zero, const Duration(seconds: -1)]) {
+      test('a timeout of ${timeout.inSeconds} s means no limit', () {
+        fakeAsync((async) {
+          // arrange
+          final server = bluey.server()!;
+
+          // act
+          server.startAdvertising(timeout: timeout);
+          async.flushMicrotasks();
+          async.elapse(const Duration(hours: 1));
+
+          // assert
+          expect(server.advertisingState, AdvertisingState.advertising);
+          expect(fakePlatform.isAdvertising, isTrue);
+        });
+      });
+    }
 
     test('disposing a server while it advertises stops the radio', () async {
       // arrange
