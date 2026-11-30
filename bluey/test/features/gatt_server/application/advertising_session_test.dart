@@ -226,6 +226,8 @@ void main() {
         );
         expect(errors, hasLength(1));
         expect(errors.single.context, 'bluey.server');
+        expect(errors.single.message, 'advertising time limit stop failed');
+        expect(errors.single.errorCode, 'UnexpectedAdvertisingFailure');
         expect(resultOf(stopped), const Right<AdvertisingFailure, void>(null));
         expect(rig.advertiser.stopsAsked, 2);
         expect(rig.session.phase, const AdvertisingIdle());
@@ -280,6 +282,36 @@ void main() {
         );
         expect(rig.session.phase, const AdvertisingIdle());
         expect(rig.advertiser.advertising, isNull);
+      });
+    });
+  });
+
+  group('an outage while a requested stop is in flight', () {
+    test('fails the stop and the next ask is still served', () {
+      fakeAsync((async) {
+        // arrange
+        final rig = _Rig();
+        rig.session.start(_ask('a'));
+        async.flushMicrotasks();
+        rig.advertiser.holdNextStop();
+        final stopped = rig.session.stop();
+        final b = _ask('b');
+        final next = rig.session.start(b);
+        async.flushMicrotasks();
+
+        // act
+        rig.advertiser.outage(RadioOutage.off);
+        async.flushMicrotasks();
+        rig.advertiser.releaseStop();
+        async.flushMicrotasks();
+
+        // assert
+        expect(
+          resultOf(stopped),
+          const Left<AdvertisingFailure, void>(AdvertisingRadioUnavailable()),
+        );
+        expect(resultOf(next), const Right<AdvertisingFailure, void>(null));
+        expect(rig.session.phase, AdvertisingOn(b));
       });
     });
   });
@@ -405,6 +437,35 @@ void main() {
         expect(() => rig.session.start(_ask('b')), throwsStateError);
         expect(resultOf(stopped), const Right<AdvertisingFailure, void>(null));
         expect(rig.advertiser.stopsAsked, 1);
+      });
+    });
+
+    test("a disposal's failed stop logs one error, and a stop after it asks "
+        'the radio again', () {
+      fakeAsync((async) {
+        // arrange
+        final rig = _Rig();
+        rig.session.start(_ask('a'));
+        async.flushMicrotasks();
+        rig.advertiser.failNextStop();
+
+        // act
+        resultOf(rig.session.dispose());
+        final stopped = rig.session.stop();
+        async.flushMicrotasks();
+
+        // assert
+        final errors = rig.log.records.where(
+          (line) => line.level == BlueyLogLevel.error,
+        );
+        expect(errors, hasLength(1));
+        expect(errors.single.context, 'bluey.server');
+        expect(errors.single.message, 'advertising stop on dispose failed');
+        expect(errors.single.errorCode, 'UnexpectedAdvertisingFailure');
+        expect(resultOf(stopped), const Right<AdvertisingFailure, void>(null));
+        expect(rig.advertiser.stopsAsked, 2);
+        expect(rig.advertiser.advertising, isNull);
+        expect(rig.session.phase, const AdvertisingIdle());
       });
     });
   });

@@ -64,20 +64,21 @@ final class AdvertisingSession {
     return _enqueue(StartAsked(ask));
   }
 
-  /// Answers once the radio advertises nothing, or why it still does. Once
-  /// the session is disposed the radio has already been stopped, so it
-  /// answers success and asks nothing.
-  Future<Either<AdvertisingFailure, void>> stop() {
-    if (_disposal != null) return Future.value(const Right(null));
-    return _enqueue(const StopAsked());
-  }
+  /// Answers once the radio advertises nothing, or why it still does. It
+  /// still serves after [dispose]: when the disposal's stop failed the radio
+  /// is asked again, and otherwise nothing is advertised and nothing is asked.
+  Future<Either<AdvertisingFailure, void>> stop() =>
+      _enqueue(const StopAsked());
 
   /// Serves the asks already made, stops the radio if it still advertises,
   /// and lets go of the timer and the radio's outages.
   Future<void> dispose() => _disposal ??= _shutDown();
 
   Future<void> _shutDown() async {
-    await _enqueue(const StopAsked());
+    final stopped = await _enqueue(const StopAsked());
+    if (stopped case Left(:final value)) {
+      _logUnansweredStopFailure('advertising stop on dispose failed', value);
+    }
     _timer?.cancel();
     _timer = null;
     unawaited(_outages.cancel());
@@ -124,7 +125,9 @@ final class AdvertisingSession {
   void _carryOut(AdvertisingStep step) {
     final before = _advertising.phase;
     _advertising = step.advertising;
-    if (_advertising.phase != before) _phases.add(_advertising.phase);
+    if (_advertising.phase != before && !_phases.isClosed) {
+      _phases.add(_advertising.phase);
+    }
     for (final event in step.events) {
       _events.raise(event);
     }
@@ -205,14 +208,19 @@ final class AdvertisingSession {
   /// would otherwise go unseen.
   void _logUnheardStopFailure(AdvertisingFailure failure) {
     if (_advertising.phase case AdvertisingStopping(by: StopCause.timeLimit)) {
-      _log.log(
-        BlueyLogLevel.error,
-        'bluey.server',
-        'advertising time limit stop failed',
-        data: {'error': failure.message},
-        errorCode: failure.runtimeType.toString(),
-      );
+      _logUnansweredStopFailure('advertising time limit stop failed', failure);
     }
+  }
+
+  /// The radio still advertises and no caller will hear why.
+  void _logUnansweredStopFailure(String message, AdvertisingFailure failure) {
+    _log.log(
+      BlueyLogLevel.error,
+      'bluey.server',
+      message,
+      data: {'error': failure.message},
+      errorCode: failure.runtimeType.toString(),
+    );
   }
 
   void _outage(RadioOutage outage) => _feed(RadioWentAway(outage));

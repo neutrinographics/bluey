@@ -27,6 +27,8 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
   bool _failNextStop = false;
   bool _holdNextStart = false;
   Completer<void>? _heldStart;
+  bool _holdNextStop = false;
+  Completer<void>? _heldStop;
   int _outagesSeen = 0;
 
   /// How many times a start was asked for.
@@ -68,6 +70,11 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
   @override
   Future<Either<AdvertisingFailure, void>> stop() async {
     _stopsAsked++;
+    if (_holdNextStop) {
+      _holdNextStop = false;
+      final held = _heldStop = Completer<void>();
+      await held.future;
+    }
     if (_failNextStop) {
       _failNextStop = false;
       return const Left(
@@ -91,6 +98,16 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
   @override
   void failNextStop() => _failNextStop = true;
 
+  /// The next stop does not answer until [releaseStop], so a test can act
+  /// while it is in flight.
+  void holdNextStop() => _holdNextStop = true;
+
+  /// Lets the held stop answer.
+  void releaseStop() {
+    _heldStop?.complete();
+    _heldStop = null;
+  }
+
   @override
   void holdNextStart() => _holdNextStart = true;
 
@@ -100,9 +117,9 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
     _heldStart = null;
   }
 
-  @override
   /// A start held across it settles as refused, as a radio that went away
   /// does not go on to advertise.
+  @override
   void outage(RadioOutage outage) {
     _outagesSeen++;
     _advertising = null;
