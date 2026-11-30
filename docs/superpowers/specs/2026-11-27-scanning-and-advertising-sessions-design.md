@@ -350,7 +350,7 @@ Slice 1's §11 call 8 left this for the second context that needs it. `shared/in
 | Three ports (`Links`, `Scanning`, `Advertiser`) each carry `outages`, a fact that is the Platform context's | each context's `application/ports/` | Slice 6, when Platform is placed: each context keeps a small port of its own for the radio's standing, answered by one bridge from Platform. Until then one helper in `shared/infrastructure` answers all three, following slice 1's `Links.outages` |
 | `BlueyServer` (to invalidate itself) and the `AdvertisingSession` (to return to idle) each follow radio outages | `bluey_server.dart` | Slice 5: one server session owns the server's end |
 | A late Android scan failure cannot be tied to the start that caused it | the Pigeon seam | Slice 4: completion by identity |
-| Android still applies no advertising timeout natively, and iOS none | native | Nothing to end: Dart owns the timeout now. Slice 4 removes the unused native parameter |
+| Android's advertiser still applies a timeout natively when handed one (`Advertiser.kt`, `setTimeout` up to 180 s and its own timer past that), and iOS none; Dart never hands it one now (corrected 2026-11-30: this row said Android applied none) | native | Nothing to end: Dart owns the timeout now. Slice 4 removes the unused native parameter and the code that reads it |
 | `Device` is Discovery's value and `bluey.connect(device)` takes it | `lib/src/bluey.dart` reads `device.address` | Stays: the composition root is where contexts meet |
 
 ## 7. What an app can see
