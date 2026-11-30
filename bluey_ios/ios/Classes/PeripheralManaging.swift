@@ -38,6 +38,7 @@ protocol PeripheralManaging: AnyObject {
     associatedtype Request: ATTRequestLike where Request.CentralT == Central
 
     var state: CBManagerState { get }
+    var isAdvertising: Bool { get }
     func add(_ service: CBMutableService)
     func remove(_ service: CBMutableService)
     func removeAllServices()

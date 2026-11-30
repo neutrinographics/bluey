@@ -214,6 +214,12 @@ class PeripheralManagerImplCore<Manager: PeripheralManaging>: NSObject {
         // Note: iOS does not support manufacturer data in advertising
         // config.manufacturerDataCompanyId and config.manufacturerData are ignored
 
+        // CoreBluetooth refuses a start while it advertises (a hot restart
+        // leaves the old advertisement running), whereas Android replaces
+        // it: stopping first makes a start mean the same on both.
+        if peripheralManager.isAdvertising {
+            peripheralManager.stopAdvertising()
+        }
         startAdvertisingCompletion = completion
         peripheralManager.startAdvertising(advertisement)
     }
