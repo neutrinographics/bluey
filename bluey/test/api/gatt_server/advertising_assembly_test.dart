@@ -73,22 +73,34 @@ void main() {
   group('dispose', () {
     test('stops the radio a server left advertising', () async {
       // arrange
-      await assembly.session.start(ask);
+      final session = assembly.session;
+      await session.start(ask);
 
       // act
       await assembly.dispose();
 
       // assert
       expect(advertiser.advertising, isNull);
-      expect(assembly.session.phase, const AdvertisingIdle());
+      expect(session.phase, const AdvertisingIdle());
     });
 
-    test('takes no new start afterwards', () async {
+    test('hands out its session to no new server afterwards', () async {
       // act
       await assembly.dispose();
 
       // assert
-      expect(() => assembly.session.start(ask), throwsStateError);
+      expect(() => assembly.session, throwsStateError);
+    });
+
+    test('takes no new start afterwards', () async {
+      // arrange
+      final session = assembly.session;
+
+      // act
+      await assembly.dispose();
+
+      // assert
+      expect(() => session.start(ask), throwsStateError);
     });
   });
 }

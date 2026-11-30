@@ -25,15 +25,23 @@ final class AdvertisingAssembly {
     required EventPublisher publisher,
     required Log log,
     required Now now,
-  }) : session = AdvertisingSession(
+  }) : _session = AdvertisingSession(
          advertiser: advertiser,
          events: PublishedAdvertisingEvents(publisher),
          log: log,
          now: now,
        );
 
-  /// The one session every server of a `Bluey` asks.
-  final AdvertisingSession session;
+  final AdvertisingSession _session;
+  bool _disposed = false;
+
+  /// The one session every server of a `Bluey` asks. A [StateError] once
+  /// this is disposed, so a disposed `Bluey` hands out no server at all
+  /// rather than one whose first start fails.
+  AdvertisingSession get session {
+    if (_disposed) throw StateError('Advertising is disposed.');
+    return _session;
+  }
 
   /// The state an app reads for a phase.
   AdvertisingState Function(AdvertisingPhase) get stateOf => advertisingStateOf;
@@ -44,5 +52,8 @@ final class AdvertisingAssembly {
 
   /// Stops the radio if a server left it advertising, and answers once it
   /// has, so a disposed `Bluey` leaves nothing on the air.
-  Future<void> dispose() => session.dispose();
+  Future<void> dispose() {
+    _disposed = true;
+    return _session.dispose();
+  }
 }

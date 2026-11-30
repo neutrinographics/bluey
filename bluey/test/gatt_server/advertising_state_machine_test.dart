@@ -455,6 +455,17 @@ void main() {
       expect(fakePlatform.isAdvertising, isFalse);
     });
 
+    test(
+      'a disposed Bluey refuses server() with a StateError at once',
+      () async {
+        // act
+        await bluey.dispose();
+
+        // assert
+        expect(() => bluey.server(), throwsStateError);
+      },
+    );
+
     test('disposing a server an outage invalidated stops the advertising '
         'a later server started, through the shared state', () async {
       // arrange

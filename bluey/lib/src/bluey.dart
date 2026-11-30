@@ -819,8 +819,8 @@ class Bluey {
   /// Returns a [Server] for advertising services and handling requests
   /// from client devices.
   ///
-  /// Returns null on platforms that don't support peripheral role.
-  /// Check [capabilities.canAdvertise] before calling.
+  /// Returns null on platforms that don't support peripheral role (check
+  /// [capabilities.canAdvertise]). Throws [StateError] after [dispose].
   ///
   /// [lifecycleInterval] controls automatic lifecycle management between
   /// Bluey peers. When non-null (the default), the server hosts a hidden
@@ -850,16 +850,15 @@ class Bluey {
   /// ```
   Server? server({Duration? lifecycleInterval = const Duration(seconds: 10)}) {
     _requireAdapterOn();
-    if (!_platform.capabilities.canAdvertise) {
-      return null;
-    }
+    final advertising = _advertising.session;
+    if (!_platform.capabilities.canAdvertise) return null;
     final server = BlueyServer(
       _platform,
       _eventBus,
       lifecycleInterval: lifecycleInterval,
       identity: _localIdentity,
       logger: _logger,
-      advertising: _advertising.session,
+      advertising: advertising,
       advertisingStateOf: _advertising.stateOf,
       advertisingFailureAsException: _advertising.failureAsException,
     );

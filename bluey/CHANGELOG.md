@@ -251,6 +251,9 @@
   `startAdvertising` or `stopAdvertising` on a server after
   `bluey.dispose()` throws `StaleHandleException` with
   `DisposalInvalidation()`, where the call still reached the platform.
+  `bluey.server()` after `bluey.dispose()` throws `StateError` at once, as
+  `scanner()` and `discoverPeers()` do, where it handed out a server whose
+  first `startAdvertising` threw one.
   `Server.dispose()` is now idempotent: a second call does nothing.
 - **`AdvertisingStartedEvent.services` is `[]` where it was `null`** for an
   advertisement with no services. A service listed twice in `services`
