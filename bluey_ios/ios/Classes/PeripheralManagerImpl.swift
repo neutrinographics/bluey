@@ -209,10 +209,10 @@ class PeripheralManagerImplCore<Manager: PeripheralManaging>: NSObject {
             advertisement[CBAdvertisementDataServiceUUIDsKey] = combinedUuids.map { $0.toCBUUID() }
         }
 
-        // Note: iOS does not support manufacturer data in advertising
-        // config.manufacturerDataCompanyId and config.manufacturerData are ignored
+        // iOS cannot advertise manufacturer data: config.manufacturerData* are ignored.
 
-        // CoreBluetooth refuses a start while advertising (a hot restart leaves one running); Android replaces it.
+        // CoreBluetooth refuses a start while advertising, which a hot restart leaves
+        // running; stopping first lets every start advertise the new content.
         if peripheralManager.isAdvertising { peripheralManager.stopAdvertising() }
         startAdvertisingCompletion = completion
         peripheralManager.startAdvertising(advertisement)
