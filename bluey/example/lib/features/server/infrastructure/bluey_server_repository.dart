@@ -31,6 +31,8 @@ class BlueyServerRepository implements ServerRepository {
     return _server;
   }
 
+  /// Always peer-discoverable, so another phone running the example finds
+  /// this one through `discoverPeers` and a scan for the Bluey service.
   @override
   Future<void> startAdvertising({
     String? name,
@@ -47,6 +49,7 @@ class BlueyServerRepository implements ServerRepository {
       services: services,
       manufacturerData: manufacturerData,
       timeout: timeout,
+      peerDiscoverable: true,
     );
   }
 
