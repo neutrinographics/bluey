@@ -4,8 +4,9 @@ title: BlueyServer constructs PlatformAdvertiseConfig naming platform mechanisms
 category: limitation
 severity: low
 platform: domain
-status: open
-last_verified: 2026-11-17
+status: fixed
+last_verified: 2026-11-30
+fixed_in: 203732a
 related: [I313]
 ---
 
@@ -123,3 +124,7 @@ direct field naming.
 ## Audit 2026-11-17
 
 Measured by the `boundaries` and `frameworkPlacement` lists in `test/architecture/known_violations.dart`. Closed by slice 2 (scanning and advertising sessions), together with the advertising session. Each entry on those lists leaves in the commit that fixes it, so the lists show how far this has come. See [2026-11-17 audit](../reviews/2026-11-17-correctness-and-test-rig-audit.md) and the architecture foundation [design](../superpowers/specs/2026-11-17-architecture-foundation-design.md).
+
+## Fixed
+
+Slice 2, advertising pull request ([design](../superpowers/specs/2026-11-27-scanning-and-advertising-sessions-design.md)). Neither of the sketch's options touched the platform interface. GATT Server says what it advertises in its own words: `AdvertisedContent` holds the listed `services` and the `supplementaryServices`, services a scan for them must find that need not sit in the primary packet, and its factory drops a supplementary service that repeats a listed one. `BlueyServer` puts the control service among the supplementary services when `peerDiscoverable` and names no platform field (`203732a`). `PlatformAdvertiser`, in GATT Server's infrastructure, is the one place that knows supplementary services go to `scanResponseServiceUuids` (`de0fd96`). The `boundaries` and `frameworkPlacement` entries of `bluey_server.dart` stay on the lists, since the file still names the platform interface and Peer for its other work; they leave with slice 5.

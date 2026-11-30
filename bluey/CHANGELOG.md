@@ -190,6 +190,73 @@
   (`ScanFailedException`, `PermissionDeniedException`, ...), where it logged a
   warning and returned. Peer discovery's scans are published on `bluey.events`
   like an app's.
+- **A second `startAdvertising` replaces what is advertised (L1, I386).**
+  Every `Server` of one `Bluey` shares one advertising. A start while
+  advertising stops the old content and then starts the new, so the state
+  passes `stopping`, `starting` and `advertising`, and `bluey.events` carries
+  `AdvertisingStoppingEvent`, `AdvertisingStoppedEvent`,
+  `AdvertisingStartingEvent` and `AdvertisingStartedEvent`. Before, Android
+  answered success and kept the old content. A start with the same content
+  and mode as what is on the air touches no radio, publishes nothing and
+  starts its timeout again; a different `timeout` alone counts as the same.
+  If the new content is refused, nothing is advertised and the state is
+  `idle`, so the state follows the radio and `stopAdvertising()` still works.
+  If the old content cannot be stopped, it goes on advertising, the state
+  returns to `advertising` with an `AdvertisingStartedEvent` for it, and the
+  start throws.
+- **On iOS, a start while advertising restarts the advertisement.** The
+  native side stops any advertising it is already doing before it starts,
+  where CoreBluetooth refused with `alreadyAdvertising`, for instance after a
+  hot restart left the native advertising running.
+- **A failed `startAdvertising` throws a `BlueyException` and leaves the state
+  `idle`.** A refused advertisement throws `AdvertisingException` with its
+  `AdvertisingFailureReason` (`dataTooBig` when the content does not fit), a
+  missing permission `PermissionDeniedException`, an unavailable radio
+  `BluetoothUnavailableException`, and anything else a
+  `BlueyPlatformException` carrying the platform's code and cause, where the
+  raw platform exception was rethrown. The events are
+  `AdvertisingStartingEvent` and then `AdvertisingStoppedEvent`, as before.
+  On Android, a refusal for any reason but the data's size still arrives as
+  `BlueyPlatformException` with the code `bluey-unknown`, so
+  `AdvertisingFailureReason.notSupported` and `unknown` are not produced yet
+  (I319).
+- **A failed `stopAdvertising` leaves the state `advertising` (L1, I386)** and
+  throws the translated exception, where it stranded the state at
+  `stopping`. The events are `AdvertisingStoppingEvent` and then
+  `AdvertisingStartedEvent`, since the radio is still advertising.
+- **`stopAdvertising()` made while a start is in flight waits for it and
+  then stops,** where it did nothing. Starts and stops from every server of a
+  `Bluey` are served one at a time, in the order they were made.
+- **The advertising timeout works on iOS and is exact on Android (M8, I385,
+  the Dart half).** It is timed in Dart, to the millisecond, and is no longer
+  handed to the platform. When it ends, the state passes `stopping` to
+  `idle` and `bluey.events` carries `AdvertisingStoppingEvent` and
+  `AdvertisingStoppedEvent`. Before, iOS ignored it, and on Android the radio
+  stopped while the state stayed `advertising`. A zero or negative timeout
+  still means no limit, as `null` does. If the timeout's own stop fails, the
+  radio is not asked again, the state returns to `advertising`, and the
+  failure is logged (below); `stopAdvertising()` still works.
+- **Two `Server` objects of one `Bluey` share advertising.** Both read the
+  same `advertisingState` and `advertisingStateChanges`, whichever started
+  it, where each kept its own and the two disagreed. A server that saw an
+  outage still reads `invalidated`, its own terminal state. **Behavior
+  change:** disposing any server of a `Bluey` stops the shared advertising,
+  even a server that never advertised, and a disposed server still reads the
+  shared state through `advertisingState`.
+- **`Bluey.dispose()` disposes every server it handed out,** before it stops
+  advertising, so each closes its GATT server. **Behavior change:**
+  `startAdvertising` or `stopAdvertising` on a server after
+  `bluey.dispose()` throws `StaleHandleException` with
+  `DisposalInvalidation()`, where the call still reached the platform.
+  `Server.dispose()` is now idempotent: a second call does nothing.
+- **`AdvertisingStartedEvent.services` is `[]` where it was `null`** for an
+  advertisement with no services. A service listed twice in `services`
+  advertises once, and the event lists it once.
+- **The four advertising events carry the domain's `timestamp`.**
+  `AdvertisingStartingEvent`, `AdvertisingStartedEvent`,
+  `AdvertisingStoppingEvent` and `AdvertisingStoppedEvent` accept
+  `timestamp:`, which defaults to now as before; Bluey stamps each with the
+  instant advertising changed. Their `source` is still `'BlueyServer'`.
 
 ### `bluey.logEvents`
 
@@ -213,6 +280,15 @@
 - **Bond and PHY stream errors.** An error on the platform's bond-state or
   PHY stream logs a `warn` line under `bluey.connection`, `bond state reports
   failed` or `phy reports failed`, in place of reaching the app's stream.
+- **Advertising's stops that nobody hears.** A stop the advertising timeout
+  asked for that fails logs an `error` line under `bluey.server`,
+  `advertising time limit stop failed`, and a stop that `Bluey.dispose()`
+  asked for that fails logs `advertising stop on dispose failed`; each
+  carries the failure's message as `error` and its type
+  (`AdvertisingRadioUnavailable`, `UnexpectedAdvertisingFailure`, ...) as
+  `errorCode`. A server's `dispose step failed; continuing teardown` line
+  for `stopAdvertising` now carries the failure's message as `error`, where
+  it carried the exception's `toString()`.
 
 ## 0.5.0
 

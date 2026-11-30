@@ -5,7 +5,7 @@ category: bug
 severity: low
 platform: android
 status: open
-last_verified: 2026-05-04
+last_verified: 2026-11-30
 related: [I051, I313, I318]
 ---
 
@@ -98,3 +98,6 @@ the fake's `advertisingShouldFail` seam throws a single generic
 `StateError` — extend it to inject typed advertising failures so each
 reason's domain surface is pinned.
 
+## Slice 2 (2026-11-30)
+
+Slice 2's advertising pull request ([design](../superpowers/specs/2026-11-27-scanning-and-advertising-sessions-design.md)) made the Dart side ready and left this open (ruling R30). GATT Server's `AdvertisingRefused` has the reasons `dataTooLarge`, `notSupported` and `unknown`, and the edge turns each into `AdvertisingException` with the matching `AdvertisingFailureReason`. Only `dataTooLarge` is produced: the platform interface has one typed advertising refusal, `PlatformAdvertiseDataTooLargeException`, so Android's `TOO_MANY_ADVERTISERS`, `ALREADY_STARTED`, `INTERNAL_ERROR` and `FEATURE_UNSUPPORTED`, which `toServerFlutterError` sends as `bluey-unknown`, reach Dart as an `UnexpectedAdvertisingFailure` and an app as `BlueyPlatformException` with the code `bluey-unknown`. The fix now needs a typed platform refusal (for instance `PlatformAdvertiseRefusedException(reason)`), its Pigeon codes, and one more branch in `advertisingFailureFrom` (`bluey/lib/src/features/gatt_server/infrastructure/adapters/platform_advertising_failures.dart`); nothing above the adapter changes. For the same reason the `Advertiser` contract's harness over `FakeBlueyPlatform` (`platform_advertiser_test.dart`) cannot refuse a start as `notSupported` or `unknown`.
