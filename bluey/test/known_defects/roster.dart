@@ -9,7 +9,6 @@ library;
 
 /// The full names of the known defects, in the order the run meets them.
 const knownDefects = <String>[
-  'L1 (I386): advertising state desync a rejected re-start does not make stopAdvertising a no-op',
   'M7 (I384): server request with no handler attached a read with no readRequests listener is answered',
   'M6 (I383): control-service registration failure a transient addService failure does not brick the server',
 ];

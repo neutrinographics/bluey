@@ -3,18 +3,38 @@ import 'dart:async';
 import 'package:bluey/bluey.dart';
 import 'package:bluey_platform_interface/bluey_platform_interface.dart'
     as platform;
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fakes/fake_platform.dart';
 
+/// Counts what the radio is asked, so a test can show that a start which
+/// changes nothing reaches no radio.
+final class _CountingPlatform extends FakeBlueyPlatform {
+  _CountingPlatform() : super(capabilities: platform.Capabilities.android);
+
+  int startsAsked = 0;
+  int stopsAsked = 0;
+
+  @override
+  Future<void> startAdvertising(platform.PlatformAdvertiseConfig config) {
+    startsAsked++;
+    return super.startAdvertising(config);
+  }
+
+  @override
+  Future<void> stopAdvertising() {
+    stopsAsked++;
+    return super.stopAdvertising();
+  }
+}
+
 void main() {
-  late FakeBlueyPlatform fakePlatform;
+  late _CountingPlatform fakePlatform;
   late Bluey bluey;
 
   setUp(() async {
-    fakePlatform = FakeBlueyPlatform(
-      capabilities: platform.Capabilities.android,
-    );
+    fakePlatform = _CountingPlatform();
     platform.BlueyPlatform.instance = fakePlatform;
     fakePlatform.setState(platform.BluetoothState.on);
     bluey = await Bluey.create();
@@ -31,32 +51,29 @@ void main() {
       expect(server.advertisingState, equals(AdvertisingState.idle));
     });
 
-    test(
-      'startAdvertising / stopAdvertising drive transitions',
-      () async {
-        final server = bluey.server()!;
-        final observed = <AdvertisingState>[];
-        final sub = server.advertisingStateChanges.listen(observed.add);
+    test('startAdvertising / stopAdvertising drive transitions', () async {
+      final server = bluey.server()!;
+      final observed = <AdvertisingState>[];
+      final sub = server.advertisingStateChanges.listen(observed.add);
 
-        await server.startAdvertising();
-        await pumpEventQueue();
-        await server.stopAdvertising();
-        await pumpEventQueue();
+      await server.startAdvertising();
+      await pumpEventQueue();
+      await server.stopAdvertising();
+      await pumpEventQueue();
 
-        expect(
-          observed,
-          containsAllInOrder([
-            AdvertisingState.idle, // replay
-            AdvertisingState.starting,
-            AdvertisingState.advertising,
-            AdvertisingState.stopping,
-            AdvertisingState.idle,
-          ]),
-        );
+      expect(
+        observed,
+        containsAllInOrder([
+          AdvertisingState.idle, // replay
+          AdvertisingState.starting,
+          AdvertisingState.advertising,
+          AdvertisingState.stopping,
+          AdvertisingState.idle,
+        ]),
+      );
 
-        await sub.cancel();
-      },
-    );
+      await sub.cancel();
+    });
 
     test('isAdvertising derived from state', () async {
       final server = bluey.server()!;
@@ -172,7 +189,7 @@ void main() {
       fakePlatform.advertisingShouldFail = true;
       await expectLater(
         server.startAdvertising(name: 'Boom'),
-        throwsA(isA<StateError>()),
+        throwsA(isA<BlueyPlatformException>()),
       );
       await pumpEventQueue();
 
@@ -199,6 +216,189 @@ void main() {
       final started = events.whereType<AdvertisingStartedEvent>().single;
       expect(started.name, equals('My Device'));
       expect(started.services, equals(services));
+    });
+  });
+
+  group('One advertising per Bluey', () {
+    test('a rejected re-start does not make stopAdvertising a no-op', () async {
+      // arrange
+      final server = bluey.server()!;
+      await server.startAdvertising(name: 'a');
+      expect(fakePlatform.isAdvertising, isTrue);
+      fakePlatform.advertisingShouldFail = true;
+
+      // act
+      await expectLater(server.startAdvertising(name: 'b'), throwsA(anything));
+      await server.stopAdvertising();
+
+      // assert
+      expect(
+        fakePlatform.isAdvertising,
+        isFalse,
+        reason: 'radio still advertising and can no longer be stopped',
+      );
+    });
+
+    test(
+      'a second start with other content replaces what is advertised',
+      () async {
+        // arrange
+        final server = bluey.server()!;
+        await server.startAdvertising(name: 'a');
+        final observed = <AdvertisingState>[];
+        final sub = server.advertisingStateChanges.listen(observed.add);
+        final events = <BlueyEvent>[];
+        bluey.events.listen(events.add);
+        await pumpEventQueue();
+
+        // act
+        await server.startAdvertising(name: 'b');
+        await pumpEventQueue();
+
+        // assert
+        expect(fakePlatform.advertiseConfig?.name, 'b');
+        expect(observed, [
+          AdvertisingState.advertising,
+          AdvertisingState.stopping,
+          AdvertisingState.starting,
+          AdvertisingState.advertising,
+        ]);
+        expect(events.map((e) => e.runtimeType), [
+          AdvertisingStoppingEvent,
+          AdvertisingStoppedEvent,
+          AdvertisingStartingEvent,
+          AdvertisingStartedEvent,
+        ]);
+        await sub.cancel();
+      },
+    );
+
+    test('the same content again asks the radio nothing', () async {
+      // arrange
+      final server = bluey.server()!;
+      await server.startAdvertising(name: 'a');
+
+      // act
+      await server.startAdvertising(name: 'a');
+
+      // assert
+      expect(fakePlatform.startsAsked, 1);
+      expect(fakePlatform.stopsAsked, 0);
+      expect(server.advertisingState, AdvertisingState.advertising);
+    });
+
+    test(
+      'a refused start throws the edge\'s exception and leaves idle',
+      () async {
+        // arrange
+        final server = bluey.server()!;
+        fakePlatform.enqueueFault(
+          FakeOp.startAdvertising,
+          const platform.PlatformAdvertiseDataTooLargeException('31 bytes'),
+        );
+
+        // act
+        final started = server.startAdvertising(name: 'far too long a name');
+
+        // assert
+        await expectLater(
+          started,
+          throwsA(
+            isA<AdvertisingException>().having(
+              (e) => e.reason,
+              'reason',
+              AdvertisingFailureReason.dataTooBig,
+            ),
+          ),
+        );
+        expect(server.advertisingState, AdvertisingState.idle);
+      },
+    );
+
+    test('a failed stop throws and leaves the state advertising', () async {
+      // arrange
+      final server = bluey.server()!;
+      await server.startAdvertising(name: 'a');
+      fakePlatform.enqueueFault(
+        FakeOp.stopAdvertising,
+        StateError('fake: stop refused'),
+      );
+
+      // act
+      final stopped = server.stopAdvertising();
+
+      // assert
+      await expectLater(stopped, throwsA(isA<BlueyPlatformException>()));
+      expect(server.advertisingState, AdvertisingState.advertising);
+      expect(fakePlatform.isAdvertising, isTrue);
+    });
+
+    test('a timeout ends advertising on the dot and the platform is handed '
+        'none', () {
+      fakeAsync((async) {
+        // arrange
+        final server = bluey.server()!;
+        final events = <BlueyEvent>[];
+        bluey.events.listen(events.add);
+        server.startAdvertising(timeout: const Duration(seconds: 5));
+        async.flushMicrotasks();
+        events.clear();
+
+        // act
+        async.elapse(const Duration(milliseconds: 4999));
+        final before = server.advertisingState;
+        async.elapse(const Duration(milliseconds: 1));
+
+        // assert
+        expect(fakePlatform.startsAsked, 1);
+        expect(before, AdvertisingState.advertising);
+        expect(server.advertisingState, AdvertisingState.idle);
+        expect(fakePlatform.isAdvertising, isFalse);
+        expect(events.map((e) => e.runtimeType), [
+          AdvertisingStoppingEvent,
+          AdvertisingStoppedEvent,
+        ]);
+      });
+    });
+
+    test('a timeout is never handed to the platform', () async {
+      // arrange
+      final server = bluey.server()!;
+
+      // act
+      await server.startAdvertising(timeout: const Duration(seconds: 5));
+
+      // assert
+      expect(fakePlatform.advertiseConfig?.timeoutMs, isNull);
+    });
+
+    test('two servers of one Bluey read the same state, and the second\'s '
+        'start replaces the first\'s content', () async {
+      // arrange
+      final first = bluey.server()!;
+      final second = bluey.server()!;
+      await first.startAdvertising(name: 'first');
+
+      // act
+      final sharedBefore = second.advertisingState;
+      await second.startAdvertising(name: 'second');
+
+      // assert
+      expect(sharedBefore, AdvertisingState.advertising);
+      expect(first.advertisingState, AdvertisingState.advertising);
+      expect(fakePlatform.advertiseConfig?.name, 'second');
+    });
+
+    test('disposing a server while it advertises stops the radio', () async {
+      // arrange
+      final server = bluey.server()!;
+      await server.startAdvertising(name: 'a');
+
+      // act
+      await server.dispose();
+
+      // assert
+      expect(fakePlatform.isAdvertising, isFalse);
     });
   });
 }
