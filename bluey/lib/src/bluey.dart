@@ -613,9 +613,7 @@ class Bluey {
     Future<void> attempt() async {
       if (resolved) return;
       if (busy) {
-        // A service-changed event landed while a previous attempt was
-        // still in flight — note it so we re-attempt once busy clears,
-        // rather than dropping the signal.
+        // A service change landed mid-attempt: keep it, for one more try.
         pendingRetry = true;
         return;
       }
@@ -861,12 +859,13 @@ class Bluey {
       advertising: advertising,
       advertisingStateOf: _advertising.stateOf,
       advertisingFailureAsException: _advertising.failureAsException,
+      onDisposed: _servers.remove,
     );
     _servers.add(server);
     return server;
   }
 
-  final List<BlueyServer> _servers = [];
+  final Set<BlueyServer> _servers = {};
   late final AdvertisingAssembly _advertising = AdvertisingAssembly(
     advertiser: PlatformAdvertiser(_platform),
     publisher: _eventBus,
@@ -954,7 +953,7 @@ class Bluey {
     await _platformLogSubscription?.cancel();
     await _stateController.close();
     await _discoveryAssembly.dispose();
-    await Future.wait([for (final server in _servers) server.dispose()]);
+    await Future.wait(_servers.toList().map((server) => server.dispose()));
     await _advertising.dispose();
     await _eventBus.close();
     await _logger.dispose();

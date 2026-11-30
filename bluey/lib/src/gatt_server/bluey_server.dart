@@ -53,6 +53,9 @@ class BlueyServer implements Server {
   bool _outageSeen = false;
   bool _disposeCalled = false;
 
+  /// Lets whoever handed this server out stop holding it once it is gone.
+  final void Function(BlueyServer)? _onDisposed;
+
   final Map<ClientAddress, BlueyClient> _connectedClients = {};
 
   /// A client has an *established session* iff it is present in
@@ -137,7 +140,9 @@ class BlueyServer implements Server {
     advertisingFailureAsException,
     Duration? lifecycleInterval = lifecycle.defaultLifecycleInterval,
     ServerId? identity,
+    void Function(BlueyServer)? onDisposed,
   }) : _logger = logger,
+       _onDisposed = onDisposed,
        _advertising = advertising,
        _advertisingStateOf = advertisingStateOf,
        _advertisingFailureAsException = advertisingFailureAsException,
@@ -233,7 +238,6 @@ class BlueyServer implements Server {
       }),
     );
 
-    // Subscribe to platform request streams and route internally.
     // Control service requests are handled here; all others are forwarded
     // to the filtered controllers for the public API.
     _platformReadRequestsSub = _platform.readRequests.listen((req) {
@@ -245,7 +249,6 @@ class BlueyServer implements Server {
           'rejecting read from session-less client (eviction)',
           data: {'clientId': clientAddress.toString()},
         );
-        // Reads always need a response.
         _platform.respondToReadRequest(
           req.requestId,
           platform.PlatformGattStatus.lifecycleEviction,
@@ -886,9 +889,7 @@ class BlueyServer implements Server {
     await _stopAdvertisingIfActive();
 
     _lifecycle.dispose();
-
-    // Close the GATT server and disconnect all clients
-    // This is important on Android to prevent zombie BLE connections
+    // Android keeps zombie links to its clients unless the server is closed.
     await _disposeStep('closeServer', _platform.closeServer);
 
     await _stateSubscription?.cancel();
@@ -899,8 +900,6 @@ class BlueyServer implements Server {
     await _centralDisconnectionsSub?.cancel();
     await _platformReadRequestsSub?.cancel();
     await _platformWriteRequestsSub?.cancel();
-    // Stream controllers may already be closed by _invalidate; close()
-    // is a no-op on an already-closed controller.
     await _connectionsController.close();
     await _peerConnectionsController.close();
     await _disconnectionsController.close();
@@ -912,6 +911,7 @@ class BlueyServer implements Server {
 
     _connectedClients.clear();
     _resourcesReleased = true;
+    _onDisposed?.call(this);
   }
 
   /// Tracks a peer client identified through a lifecycle write.

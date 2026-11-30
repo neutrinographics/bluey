@@ -6,6 +6,12 @@ import 'package:bluey_platform_interface/bluey_platform_interface.dart'
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:bluey/src/api/gatt_server/advertising_assembly.dart';
+import 'package:bluey/src/features/gatt_server/infrastructure/adapters/platform_advertiser.dart';
+import 'package:bluey/src/gatt_server/bluey_server.dart';
+import 'package:bluey/src/shared/infrastructure/bluey_event_bus.dart';
+import 'package:bluey/src/shared/infrastructure/bluey_logger.dart';
+
 import '../fakes/fake_platform.dart';
 
 /// Counts what the radio is asked, so a test can show that a start which
@@ -489,6 +495,39 @@ void main() {
       // assert
       expect(fakePlatform.isAdvertising, isFalse);
       expect(second.advertisingState, AdvertisingState.idle);
+    });
+
+    test('a disposed server tells whoever handed it out, once, so the '
+        'Bluey that keeps it can let it go', () async {
+      // arrange
+      final events = BlueyEventBus();
+      final logger = BlueyLogger();
+      final assembly = AdvertisingAssembly(
+        advertiser: PlatformAdvertiser(fakePlatform),
+        publisher: events,
+        log: logger,
+        now: DateTime.now,
+      );
+      var told = 0;
+      final server = BlueyServer(
+        fakePlatform,
+        events,
+        logger: logger,
+        advertising: assembly.session,
+        advertisingStateOf: assembly.stateOf,
+        advertisingFailureAsException: assembly.failureAsException,
+        onDisposed: (_) => told++,
+      );
+
+      // act
+      await server.dispose();
+      await server.dispose();
+
+      // assert
+      expect(told, 1);
+      await assembly.dispose();
+      await events.close();
+      await logger.dispose();
     });
   });
 }
