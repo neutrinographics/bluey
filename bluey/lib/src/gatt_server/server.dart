@@ -69,7 +69,9 @@ abstract class Server {
   /// control service.
   ServerId get serverId;
 
-  /// Current advertising state. Replays via [advertisingStateChanges].
+  /// Where the advertising every server of the `Bluey` shares stands, so two
+  /// servers read the same whichever started it. A server an outage
+  /// invalidated reads its own [AdvertisingState.invalidated] instead.
   AdvertisingState get advertisingState;
 
   /// Advertising state transitions, replayed on subscribe (per-subscriber
@@ -193,7 +195,16 @@ abstract class Server {
   /// primary while user UUIDs land in overflow when the primary AD is
   /// full.
   ///
-  /// Throws [AdvertisingException] if advertising fails.
+  /// Every server of the `Bluey` shares one advertising: a start while it
+  /// advertises replaces what is on the air, whoever started it, and the
+  /// same content and mode again asks the radio nothing and only restarts
+  /// [timeout]. Starts and stops from every server are served in order.
+  ///
+  /// Throws [AdvertisingException] when the radio refuses the content,
+  /// [PermissionDeniedException] or [BluetoothUnavailableException] when it
+  /// cannot advertise, and [BlueyPlatformException] for anything else. The
+  /// state is then idle, unless the old content could not be stopped and
+  /// goes on advertising. Throws [StaleHandleException] once disposed.
   Future<void> startAdvertising({
     String? name,
     List<UUID>? services,
@@ -203,7 +214,9 @@ abstract class Server {
     bool peerDiscoverable = false,
   });
 
-  /// Stop advertising.
+  /// Stops the advertising every server of the `Bluey` shares, whoever
+  /// started it. When the radio cannot stop it throws as [startAdvertising]
+  /// does and the state stays advertising, since the radio still is.
   Future<void> stopAdvertising();
 
   /// Send a notification to all subscribed clients.
@@ -273,6 +286,8 @@ abstract class Server {
     required GattResponseStatus status,
   });
 
-  /// Dispose the server and release resources.
+  /// Releases the server, and stops the advertising every server of the
+  /// `Bluey` shares, even one this server never started. A second call does
+  /// nothing.
   Future<void> dispose();
 }
