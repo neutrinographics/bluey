@@ -381,12 +381,12 @@ class BlueyServer implements Server {
   ) => interval == null ? null : lifecycle.LifecycleInterval(interval);
 
   /// Dispose stops advertising after the server is already terminal, so it
-  /// cannot go through the guarded public path. Skipped after an adapter
-  /// transition: the platform advertiser is gone with the adapter. A
-  /// failed stop must not abort dispose — releasing our own resources
-  /// matters more than the advertiser's last word.
+  /// cannot go through the guarded public path. Even after an outage it asks
+  /// the shared session, since closing the server stops the radio and a
+  /// server started since must not be left reading advertising. A failed
+  /// stop must not abort dispose — releasing our own resources matters more
+  /// than the advertiser's last word.
   Future<void> _stopAdvertisingIfActive() async {
-    if (_invalidation is AdapterTransitionInvalidation) return;
     if (await _advertising.stop() case Left(:final value)) {
       _logDisposeStepFailed('stopAdvertising', value.message);
     }

@@ -241,8 +241,11 @@
   it, where each kept its own and the two disagreed. A server that saw an
   outage still reads `invalidated`, its own terminal state. **Behavior
   change:** disposing any server of a `Bluey` stops the shared advertising,
-  even a server that never advertised, and a disposed server still reads the
-  shared state through `advertisingState`.
+  even a server that never advertised or one an outage invalidated, and a
+  disposed server still reads the shared state through `advertisingState`.
+  Before, disposing a server the outage invalidated closed its GATT server,
+  which stops the radio, while a server started since went on reading
+  `advertising`.
 - **`Bluey.dispose()` disposes every server it handed out,** before it stops
   advertising, so each closes its GATT server. **Behavior change:**
   `startAdvertising` or `stopAdvertising` on a server after

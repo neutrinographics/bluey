@@ -454,5 +454,30 @@ void main() {
       // assert
       expect(fakePlatform.isAdvertising, isFalse);
     });
+
+    test('disposing a server an outage invalidated stops the advertising '
+        'a later server started, through the shared state', () async {
+      // arrange
+      final first = bluey.server()!;
+      await first.startAdvertising(name: 'first');
+      final invalidated = Completer<void>();
+      first.advertisingStateChanges.listen(
+        (_) {},
+        onDone: invalidated.complete,
+      );
+      fakePlatform.setState(platform.BluetoothState.off);
+      await invalidated.future;
+      fakePlatform.setState(platform.BluetoothState.on);
+      await pumpEventQueue();
+      final second = bluey.server()!;
+      await second.startAdvertising(name: 'second');
+
+      // act
+      await first.dispose();
+
+      // assert
+      expect(fakePlatform.isAdvertising, isFalse);
+      expect(second.advertisingState, AdvertisingState.idle);
+    });
   });
 }
