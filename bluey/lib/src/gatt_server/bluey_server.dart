@@ -4,6 +4,13 @@ import 'dart:typed_data';
 import 'package:bluey_platform_interface/bluey_platform_interface.dart'
     as platform;
 
+import '../features/gatt_server/application/advertising_session.dart';
+import '../features/gatt_server/domain/advertise_mode.dart';
+import '../features/gatt_server/domain/advertised_content.dart';
+import '../features/gatt_server/domain/advertising_ask.dart';
+import '../features/gatt_server/domain/advertising_failure.dart';
+import '../features/gatt_server/domain/advertising_phase.dart';
+import '../shared/domain/either.dart';
 import '../shared/application/event_publisher.dart';
 import '../shared/domain/bluey_event.dart';
 import '../events.dart';
@@ -29,25 +36,25 @@ class BlueyServer implements Server {
   late final LifecycleServer _lifecycle;
   late final Future<platform.PlatformLocalService?> _controlServiceReady;
 
-  // I333/stream-conv: state machine replaces the previous boolean
-  // `_isAdvertising`. The public `isAdvertising` getter remains, derived
-  // from `_advertisingState == AdvertisingState.advertising`.
-  AdvertisingState _advertisingState = AdvertisingState.idle;
+  /// The one advertising every server of this server's `Bluey` shares, so
+  /// what each server reads is what the radio advertises.
+  final AdvertisingSession _advertising;
+  final AdvertisingState Function(AdvertisingPhase) _advertisingStateOf;
+  final BlueyException Function(AdvertisingFailure)
+  _advertisingFailureAsException;
 
-  /// Arguments of the currently-active advertisement, captured on
-  /// `startAdvertising` and read by `_setAdvertisingState` so the
-  /// emitted `AdvertisingStartedEvent` carries the same `name`/`services`
-  /// payload as the direct emit it replaced. Cleared on transition back
-  /// to `idle` / `invalidated`.
-  String? _activeAdvertisingName;
-  List<UUID>? _activeAdvertisingServices;
-
-  /// Broadcast controller for advertising-state-change deltas.
-  /// `advertisingStateChanges` wraps this in a `Stream.multi` per the
-  /// Task 6/7/11 convention so every new subscriber gets the current
-  /// state replayed before receiving subsequent deltas.
+  /// The shared advertising's states as this server reports them, ending
+  /// with `invalidated` once this server has seen an outage.
+  /// `advertisingStateChanges` wraps this in a `Stream.multi` so every new
+  /// subscriber gets the current state replayed first.
   final StreamController<AdvertisingState> _advertisingStateController =
       StreamController<AdvertisingState>.broadcast();
+  StreamSubscription<AdvertisingPhase>? _advertisingPhasesSub;
+  bool _outageSeen = false;
+  bool _disposeCalled = false;
+
+  /// Lets whoever handed this server out stop holding it once it is gone.
+  final void Function(BlueyServer)? _onDisposed;
 
   final Map<ClientAddress, BlueyClient> _connectedClients = {};
 
@@ -127,10 +134,22 @@ class BlueyServer implements Server {
     this._platform,
     this._eventBus, {
     required BlueyLogger logger,
+    required AdvertisingSession advertising,
+    required AdvertisingState Function(AdvertisingPhase) advertisingStateOf,
+    required BlueyException Function(AdvertisingFailure)
+    advertisingFailureAsException,
     Duration? lifecycleInterval = lifecycle.defaultLifecycleInterval,
     ServerId? identity,
+    void Function(BlueyServer)? onDisposed,
   }) : _logger = logger,
+       _onDisposed = onDisposed,
+       _advertising = advertising,
+       _advertisingStateOf = advertisingStateOf,
+       _advertisingFailureAsException = advertisingFailureAsException,
        _serverId = identity ?? ServerId.generate() {
+    _advertisingPhasesSub = advertising.phases.listen(
+      (phase) => _advertisingStateController.add(advertisingStateOf(phase)),
+    );
     _lifecycle = LifecycleServer(
       platformApi: _platform,
       interval: _lifecycleIntervalFrom(lifecycleInterval),
@@ -219,7 +238,6 @@ class BlueyServer implements Server {
       }),
     );
 
-    // Subscribe to platform request streams and route internally.
     // Control service requests are handled here; all others are forwarded
     // to the filtered controllers for the public API.
     _platformReadRequestsSub = _platform.readRequests.listen((req) {
@@ -231,7 +249,6 @@ class BlueyServer implements Server {
           'rejecting read from session-less client (eviction)',
           data: {'clientId': clientAddress.toString()},
         );
-        // Reads always need a response.
         _platform.respondToReadRequest(
           req.requestId,
           platform.PlatformGattStatus.lifecycleEviction,
@@ -276,22 +293,15 @@ class BlueyServer implements Server {
       }
     });
 
-    // I333: invalidate on any non-`on` adapter state. The platform
-    // stream emits the platform-interface enum; map to the domain enum
-    // before deciding so the carried [triggeringState] surfaces as the
-    // domain type. Errors surfaced by the platform stream are treated
-    // as invalidation with `unknown` as the triggering state — we
-    // don't know the real adapter state, so the conservative choice
-    // is to kill the server and force the consumer to recreate.
-    _stateSubscription = _platform.stateStream.listen(
-      (platformState) {
-        final domainState = _mapPlatformState(platformState);
-        if (domainState != BluetoothState.on) {
-          _invalidate(domainState);
-        }
-      },
-      onError: (_) => _invalidate(BluetoothState.unknown),
-    );
+    // I333: any adapter state but `on` invalidates the server; an error
+    // on the stream does too, as `unknown`, since the real state is not
+    // known and a consumer must recreate the server either way.
+    _stateSubscription = _platform.stateStream.listen((platformState) {
+      final domainState = _mapPlatformState(platformState);
+      if (domainState != BluetoothState.on) {
+        _invalidate(domainState);
+      }
+    }, onError: (_) => _invalidate(BluetoothState.unknown));
   }
 
   /// Maps the platform-interface [platform.BluetoothState] to the
@@ -352,13 +362,13 @@ class BlueyServer implements Server {
     _connectedClients.clear();
     _identifiedPeerClientAddresses.clear();
 
-    // Transition the advertising state machine into its terminal
-    // `invalidated` state and close the broadcast controller so the
-    // per-subscriber `advertisingStateChanges` streams see `onDone`
-    // after delivering the replay. Re-entry into _setAdvertisingState
-    // is guarded by the same-state short-circuit.
-    _setAdvertisingState(AdvertisingState.invalidated);
+    // The shared advertising returns to idle on the same outage, but this
+    // server reports itself invalidated from now on, as its terminal state.
+    _outageSeen = true;
+    _advertisingPhasesSub?.cancel();
+    _advertisingPhasesSub = null;
     if (!_advertisingStateController.isClosed) {
+      _advertisingStateController.add(AdvertisingState.invalidated);
       _advertisingStateController.close();
     }
     _resourcesReleased = true;
@@ -374,16 +384,15 @@ class BlueyServer implements Server {
   ) => interval == null ? null : lifecycle.LifecycleInterval(interval);
 
   /// Dispose stops advertising after the server is already terminal, so it
-  /// cannot go through the guarded public path. Skipped after an adapter
-  /// transition: the platform advertiser is gone with the adapter. A
-  /// platform failure here must not abort dispose — releasing our own
-  /// resources matters more than the advertiser's last word.
+  /// cannot go through the guarded public path. Even after an outage it asks
+  /// the shared session, since closing the server stops the radio and a
+  /// server started since must not be left reading advertising. A failed
+  /// stop must not abort dispose — releasing our own resources matters more
+  /// than the advertiser's last word.
   Future<void> _stopAdvertisingIfActive() async {
-    if (_invalidation is AdapterTransitionInvalidation ||
-        _advertisingState != AdvertisingState.advertising) {
-      return;
+    if (await _advertising.stop() case Left(:final value)) {
+      _logDisposeStepFailed('stopAdvertising', value.message);
     }
-    await _disposeStep('stopAdvertising', _stopAdvertisingUnguarded);
   }
 
   /// Runs one platform call of the dispose sequence, logging instead of
@@ -392,14 +401,16 @@ class BlueyServer implements Server {
     try {
       await call();
     } catch (error) {
-      _logger.log(
-        BlueyLogLevel.warn,
-        'bluey.server',
-        'dispose step failed; continuing teardown',
-        data: {'step': step, 'error': error.toString()},
-      );
+      _logDisposeStepFailed(step, error.toString());
     }
   }
+
+  void _logDisposeStepFailed(String step, String error) => _logger.log(
+    BlueyLogLevel.warn,
+    'bluey.server',
+    'dispose step failed; continuing teardown',
+    data: {'step': step, 'error': error},
+  );
 
   /// Throws [StaleHandleException] if this server is terminal — invalidated
   /// by an adapter-state transition or disposed by its owner.
@@ -416,73 +427,39 @@ class BlueyServer implements Server {
   ServerId get serverId => _serverId;
 
   @override
-  AdvertisingState get advertisingState => _advertisingState;
+  AdvertisingState get advertisingState =>
+      _outageSeen
+          ? AdvertisingState.invalidated
+          : _advertisingStateOf(_advertising.phase);
 
   @override
   Stream<AdvertisingState> get advertisingStateChanges =>
-      Stream<AdvertisingState>.multi(
-    (controller) {
-      // Convention 3 (terminal-signal) — late subscribers after
-      // invalidation see the terminal `AdvertisingState.invalidated`
-      // value followed by `onDone`. Matches the explicit pattern used
-      // in `BlueyConnection.stateChanges` so all Type A streams in
-      // bluey share the same late-subscriber shape.
-      if (_invalidation is AdapterTransitionInvalidation) {
-        controller.add(AdvertisingState.invalidated);
-        controller.close();
-        return;
-      }
-      // Convention 2 (replay-on-subscribe) — replay the current state
-      // before bridging future deltas.
-      controller.add(_advertisingState);
-      final sub = _advertisingStateController.stream.listen(
-        controller.add,
-        onError: controller.addError,
-        onDone: controller.close,
-      );
-      controller.onCancel = sub.cancel;
-    },
-    isBroadcast: true,
-  );
+      Stream<AdvertisingState>.multi((controller) {
+        // A late subscriber after an outage sees the terminal
+        // `invalidated` and then done, as every bluey state stream does.
+        if (_outageSeen) {
+          controller.add(AdvertisingState.invalidated);
+          controller.close();
+          return;
+        }
+        // Replays the current state, then passes each change once: a phase
+        // that reads as the state already passed is no change to an app.
+        var last = advertisingState;
+        controller.add(last);
+        final sub = _advertisingStateController.stream.listen(
+          (state) {
+            if (state == last) return;
+            last = state;
+            controller.add(state);
+          },
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onCancel = sub.cancel;
+      }, isBroadcast: true);
 
   @override
-  bool get isAdvertising => _advertisingState == AdvertisingState.advertising;
-
-  /// Transition helper. Pushes the new state onto
-  /// [_advertisingStateController] and emits the corresponding lifecycle
-  /// event on [_eventBus] when one is defined for the transition.
-  /// Idempotent for same-state writes.
-  void _setAdvertisingState(AdvertisingState newState) {
-    if (_advertisingState == newState) return;
-    final old = _advertisingState;
-    _advertisingState = newState;
-    if (!_advertisingStateController.isClosed) {
-      _advertisingStateController.add(newState);
-    }
-    switch (newState) {
-      case AdvertisingState.starting:
-        _eventBus.emit(AdvertisingStartingEvent(source: 'BlueyServer'));
-      case AdvertisingState.advertising:
-        _eventBus.emit(AdvertisingStartedEvent(
-          name: _activeAdvertisingName,
-          services: _activeAdvertisingServices,
-          source: 'BlueyServer',
-        ));
-      case AdvertisingState.stopping:
-        _eventBus.emit(AdvertisingStoppingEvent(source: 'BlueyServer'));
-      case AdvertisingState.idle:
-        if (old != AdvertisingState.idle) {
-          _eventBus.emit(AdvertisingStoppedEvent(source: 'BlueyServer'));
-        }
-        _activeAdvertisingName = null;
-        _activeAdvertisingServices = null;
-      case AdvertisingState.invalidated:
-        // No event — the advertisingStateChanges terminal close and I333
-        // instance invalidation are sufficient signals.
-        _activeAdvertisingName = null;
-        _activeAdvertisingServices = null;
-    }
-  }
+  bool get isAdvertising => advertisingState == AdvertisingState.advertising;
 
   @override
   Stream<Client> get connections => _connectionsController.stream;
@@ -629,12 +606,9 @@ class BlueyServer implements Server {
     // advertising. The Future is cached and completes only once.
     await _controlServiceReady;
 
-    // Wait for any user-initiated addService calls still in flight so a
-    // central connecting after advertising starts sees the full GATT
-    // tree. Failures are reported via the original addService Future;
-    // here we just need to let the in-flight call settle before
-    // advertising. Snapshot the list because addService removes from
-    // _pendingServiceAdds in its finally block.
+    // So a central that connects once advertising starts sees the whole
+    // GATT tree; each add reports its own failure. A snapshot, since each
+    // add removes itself when it settles.
     final pending = List<Future<void>>.from(_pendingServiceAdds);
     for (final f in pending) {
       try {
@@ -644,52 +618,23 @@ class BlueyServer implements Server {
       }
     }
 
-    final primaryUuids =
-        services?.map((u) => u.toString().toLowerCase()).toList() ?? [];
-    // I313: route the lifecycle control UUID to scan-response (Android's
-    // separate 31-byte buffer) so it doesn't compete with the user's UUIDs
-    // for the primary-AD budget. iOS ignores scanResponseServiceUuids —
-    // CoreBluetooth's overflow area already handles the equivalent.
-    //
-    // If the caller listed the control UUID explicitly in `services`, we
-    // honour that and skip scan-response promotion to avoid emitting the
-    // same UUID twice.
-    final scanResponseUuids = <String>[
-      if (peerDiscoverable &&
-          !primaryUuids.contains(lifecycle.controlServiceUuid))
-        lifecycle.controlServiceUuid,
-    ];
-    final config = platform.PlatformAdvertiseConfig(
-      name: name,
-      serviceUuids: primaryUuids,
-      scanResponseServiceUuids: scanResponseUuids,
-      manufacturerDataCompanyId: manufacturerData?.companyId,
-      manufacturerData: manufacturerData?.data,
-      timeoutMs: timeout?.inMilliseconds,
-      mode: mode == null ? null : _mapAdvertiseModeToPlatform(mode),
+    // A disposal during the waits already stopped; nothing would stop this.
+    _ensureValid();
+    final ask = AdvertisingAsk(
+      content: AdvertisedContent(
+        name: name,
+        services: services ?? const [],
+        supplementaryServices: [
+          if (peerDiscoverable) UUID(lifecycle.controlServiceUuid),
+        ],
+        manufacturerData: manufacturerData,
+      ),
+      mode: mode,
+      timeLimit: _timeLimitOf(timeout),
     );
-
-    // Stash the advertise args so `_setAdvertisingState` can ride them
-    // through to the emitted AdvertisingStartedEvent. Cleared when we
-    // transition back to idle/invalidated.
-    _activeAdvertisingName = name;
-    _activeAdvertisingServices = services;
-
-    // idle -> starting. Emits AdvertisingStartingEvent via
-    // _setAdvertisingState.
-    _setAdvertisingState(AdvertisingState.starting);
-    try {
-      await _platform.startAdvertising(config);
-    } catch (_) {
-      // Roll back to idle on platform failure. This transition fires
-      // AdvertisingStoppedEvent (paired with the AdvertisingStartingEvent
-      // already emitted), matching Scanner's behavior on a failed
-      // _platform.scan() — consumers see Starting → Stopped without an
-      // intervening Started.
-      _setAdvertisingState(AdvertisingState.idle);
-      rethrow;
+    if (await _advertising.start(ask) case Left(:final value)) {
+      throw _advertisingFailureAsException(value);
     }
-    _setAdvertisingState(AdvertisingState.advertising);
     _logger.log(
       BlueyLogLevel.info,
       'bluey.server',
@@ -698,19 +643,18 @@ class BlueyServer implements Server {
     );
   }
 
+  /// A zero or negative timeout has always meant no limit, as the platform
+  /// read it when it kept the timeout.
+  static Duration? _timeLimitOf(Duration? timeout) =>
+      timeout != null && timeout > Duration.zero ? timeout : null;
+
   @override
   Future<void> stopAdvertising() async {
     _ensureValid();
     _logger.log(BlueyLogLevel.info, 'bluey.server', 'stopAdvertising invoked');
-    await _stopAdvertisingUnguarded();
-  }
-
-  /// Idempotent: nothing to do unless we are currently advertising.
-  Future<void> _stopAdvertisingUnguarded() async {
-    if (_advertisingState != AdvertisingState.advertising) return;
-    _setAdvertisingState(AdvertisingState.stopping);
-    await _platform.stopAdvertising();
-    _setAdvertisingState(AdvertisingState.idle);
+    if (await _advertising.stop() case Left(:final value)) {
+      throw _advertisingFailureAsException(value);
+    }
   }
 
   @override
@@ -836,7 +780,8 @@ class BlueyServer implements Server {
   @override
   Stream<ReadRequest> get readRequests {
     return _filteredReadRequestsController.stream.map((platformRequest) {
-      final client = _connectedClients[ClientAddress(platformRequest.centralId)];
+      final client =
+          _connectedClients[ClientAddress(platformRequest.centralId)];
       if (client == null) {
         throw StateError(
           'Read request from unknown client: ${platformRequest.centralId}',
@@ -854,7 +799,8 @@ class BlueyServer implements Server {
   @override
   Stream<WriteRequest> get writeRequests {
     return _filteredWriteRequestsController.stream.map((platformRequest) {
-      final client = _connectedClients[ClientAddress(platformRequest.centralId)];
+      final client =
+          _connectedClients[ClientAddress(platformRequest.centralId)];
       if (client == null) {
         throw StateError(
           'Write request from unknown client: ${platformRequest.centralId}',
@@ -933,25 +879,27 @@ class BlueyServer implements Server {
     }
   }
 
+  /// A second call does nothing, so the `Bluey` that handed this server out
+  /// can dispose it again without closing the platform's next server.
   @override
   Future<void> dispose() async {
+    if (_disposeCalled) return;
+    _disposeCalled = true;
     _invalidation ??= const DisposalInvalidation();
     await _stopAdvertisingIfActive();
 
     _lifecycle.dispose();
-
-    // Close the GATT server and disconnect all clients
-    // This is important on Android to prevent zombie BLE connections
+    // Android keeps zombie links to its clients unless the server is closed.
     await _disposeStep('closeServer', _platform.closeServer);
 
     await _stateSubscription?.cancel();
     _stateSubscription = null;
+    await _advertisingPhasesSub?.cancel();
+    _advertisingPhasesSub = null;
     await _centralConnectionsSub?.cancel();
     await _centralDisconnectionsSub?.cancel();
     await _platformReadRequestsSub?.cancel();
     await _platformWriteRequestsSub?.cancel();
-    // Stream controllers may already be closed by _invalidate; close()
-    // is a no-op on an already-closed controller.
     await _connectionsController.close();
     await _peerConnectionsController.close();
     await _disconnectionsController.close();
@@ -963,6 +911,7 @@ class BlueyServer implements Server {
 
     _connectedClients.clear();
     _resourcesReleased = true;
+    _onDisposed?.call(this);
   }
 
   /// Tracks a peer client identified through a lifecycle write.
@@ -991,7 +940,10 @@ class BlueyServer implements Server {
         BlueyLogLevel.info,
         'bluey.server',
         'central identified as Bluey peer',
-        data: {'clientId': clientAddress.toString(), 'senderId': senderId.toString()},
+        data: {
+          'clientId': clientAddress.toString(),
+          'senderId': senderId.toString(),
+        },
       );
       _peerConnectionsController.add(
         PeerClient.create(client: client, serverId: senderId),
@@ -1034,7 +986,10 @@ class BlueyServer implements Server {
     final client = _connectedClients.remove(clientAddress);
     if (client != null) {
       _emitEvent(
-        ClientDisconnectedEvent(clientAddress: clientAddress, source: 'BlueyServer'),
+        ClientDisconnectedEvent(
+          clientAddress: clientAddress,
+          source: 'BlueyServer',
+        ),
       );
     }
 
@@ -1114,19 +1069,6 @@ class BlueyServer implements Server {
         return platform.PlatformGattPermission.write;
       case GattPermission.writeEncrypted:
         return platform.PlatformGattPermission.writeEncrypted;
-    }
-  }
-
-  platform.PlatformAdvertiseMode _mapAdvertiseModeToPlatform(
-    AdvertiseMode mode,
-  ) {
-    switch (mode) {
-      case AdvertiseMode.lowPower:
-        return platform.PlatformAdvertiseMode.lowPower;
-      case AdvertiseMode.balanced:
-        return platform.PlatformAdvertiseMode.balanced;
-      case AdvertiseMode.lowLatency:
-        return platform.PlatformAdvertiseMode.lowLatency;
     }
   }
 

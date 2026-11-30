@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../features/gatt_server/domain/advertise_mode.dart';
 import '../peer/peer_client.dart';
 import '../peer/server_id.dart';
 import '../shared/domain/manufacturer_data.dart';
@@ -14,24 +15,6 @@ export 'advertising_state.dart';
 export 'client_address.dart';
 export 'gatt_request.dart';
 export 'hosted_gatt.dart';
-
-/// Advertising mode (Android only).
-///
-/// Controls the advertising interval and power consumption. Honored only on
-/// Android — iOS manages advertising intervals automatically and ignores
-/// this value.
-enum AdvertiseMode {
-  /// Lowest power consumption, ~1000 ms advertising interval. Best for
-  /// background advertising where quick discovery isn't critical.
-  lowPower,
-
-  /// Balanced power consumption, ~250 ms advertising interval.
-  balanced,
-
-  /// Lowest latency, ~100 ms advertising interval. Fastest discovery, highest
-  /// power consumption.
-  lowLatency,
-}
 
 /// A connected client device (from the server's perspective).
 ///
@@ -86,7 +69,9 @@ abstract class Server {
   /// control service.
   ServerId get serverId;
 
-  /// Current advertising state. Replays via [advertisingStateChanges].
+  /// Where the advertising every server of the `Bluey` shares stands, so two
+  /// servers read the same whichever started it. A server an outage
+  /// invalidated reads its own [AdvertisingState.invalidated] instead.
   AdvertisingState get advertisingState;
 
   /// Advertising state transitions, replayed on subscribe (per-subscriber
@@ -192,7 +177,8 @@ abstract class Server {
   /// override the adapter name.
   /// [services] - Service UUIDs to include in the advertisement.
   /// [manufacturerData] - Manufacturer-specific data.
-  /// [timeout] - Stop advertising after this duration.
+  /// [timeout] - Stop advertising after this duration. A zero or negative
+  /// timeout means no limit, as `null` does.
   /// [mode] - Advertising mode (Android only). Controls the advertising
   /// interval and power consumption. Ignored on iOS, which manages
   /// intervals automatically. When `null` the platform applies its default.
@@ -209,7 +195,16 @@ abstract class Server {
   /// primary while user UUIDs land in overflow when the primary AD is
   /// full.
   ///
-  /// Throws [AdvertisingException] if advertising fails.
+  /// Every server of the `Bluey` shares one advertising: a start while it
+  /// advertises replaces what is on the air, whoever started it, and the
+  /// same content and mode again asks the radio nothing and only restarts
+  /// [timeout]. Starts and stops from every server are served in order.
+  ///
+  /// Throws [AdvertisingException] when the radio refuses the content,
+  /// [PermissionDeniedException] or [BluetoothUnavailableException] when it
+  /// cannot advertise, and [BlueyPlatformException] for anything else. The
+  /// state is then idle, unless the old content could not be stopped and
+  /// goes on advertising. Throws [StaleHandleException] once disposed.
   Future<void> startAdvertising({
     String? name,
     List<UUID>? services,
@@ -219,7 +214,9 @@ abstract class Server {
     bool peerDiscoverable = false,
   });
 
-  /// Stop advertising.
+  /// Stops the advertising every server of the `Bluey` shares, whoever
+  /// started it. When the radio cannot stop it throws as [startAdvertising]
+  /// does and the state stays advertising, since the radio still is.
   Future<void> stopAdvertising();
 
   /// Send a notification to all subscribed clients.
@@ -289,6 +286,8 @@ abstract class Server {
     required GattResponseStatus status,
   });
 
-  /// Dispose the server and release resources.
+  /// Releases the server, and stops the advertising every server of the
+  /// `Bluey` shares, even one this server never started. A second call does
+  /// nothing.
   Future<void> dispose();
 }

@@ -46,6 +46,7 @@ final class FakePeripheralManager: PeripheralManaging {
     typealias Request = FakeATTRequest
 
     var state: CBManagerState = .poweredOn
+    var isAdvertising = false
     var updateValueResults: [Bool] = []
 
     private(set) var addedServices: [CBMutableService] = []
@@ -53,6 +54,9 @@ final class FakePeripheralManager: PeripheralManaging {
     private(set) var removedAll = false
     private(set) var advertisingPayloads: [[String: Any]?] = []
     private(set) var stopAdvertisingCount = 0
+    /// How many stops had been asked when each start was asked, so a test
+    /// can tell a stop that came before a start from one that came after.
+    private(set) var stopsBeforeEachStart: [Int] = []
     private(set) var updates: [(data: Data, characteristic: CBMutableCharacteristic, centrals: [FakeCentral]?)] = []
     private(set) var responses: [(request: FakeATTRequest, result: CBATTError.Code)] = []
 
@@ -60,6 +64,7 @@ final class FakePeripheralManager: PeripheralManaging {
     func remove(_ service: CBMutableService) { removedServices.append(service) }
     func removeAllServices() { removedAll = true }
     func startAdvertising(_ advertisementData: [String: Any]?) {
+        stopsBeforeEachStart.append(stopAdvertisingCount)
         advertisingPayloads.append(advertisementData)
     }
     func stopAdvertising() { stopAdvertisingCount += 1 }
@@ -304,6 +309,34 @@ final class PeripheralManagerImplCoreTests: XCTestCase {
         guard case .some(.success) = respondResult else {
             return XCTFail("respond must succeed")
         }
+    }
+
+    // MARK: Advertising
+
+    private func advertiseConfig() -> AdvertiseConfigDto {
+        AdvertiseConfigDto(name: "Bluey", serviceUuids: [], scanResponseServiceUuids: [])
+    }
+
+    func test_startWhileAdvertising_stopsTheRunningAdvertisementFirst() {
+        manager.isAdvertising = true
+
+        core.startAdvertising(config: advertiseConfig()) { _ in }
+
+        XCTAssertEqual(
+            manager.stopsBeforeEachStart,
+            [1],
+            "CoreBluetooth refuses a start while advertising; the old one is stopped first"
+        )
+        XCTAssertEqual(manager.advertisingPayloads.count, 1)
+    }
+
+    func test_startWhileNotAdvertising_asksNoStop() {
+        manager.isAdvertising = false
+
+        core.startAdvertising(config: advertiseConfig()) { _ in }
+
+        XCTAssertEqual(manager.stopsBeforeEachStart, [0])
+        XCTAssertEqual(manager.stopAdvertisingCount, 0)
     }
 
     // MARK: Adapter state

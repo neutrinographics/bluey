@@ -42,6 +42,14 @@ are the maintainer's to adjust.
 > (scanning and advertising sessions) is next.** The slice left two known
 > compromises: a link's opening phase, now given to `Link` (I398), and the
 > frozen log wording (I399, one pass after slice 6).
+>
+> **Health check (2026-11-30):** slice 2 (scanning and advertising sessions)
+> is complete with its second pull request: Discovery is in the target
+> layout, and GATT Server's advertising is one session per `Bluey`. It closed
+> I013, I336, I382, I386 and I320, and the Dart half of I385, whose native
+> half is slice 4's. Android's advertise refusals still reach an app as
+> `bluey-unknown` (I319), which needs a typed refusal in the platform
+> interface. **Slice 3 (platform contract suite and invariants) is next.**
 
 ## Guardrails (design invariants)
 
@@ -134,13 +142,13 @@ Local-as-peripheral: advertising, request/response handling, and outbound notifi
 - ☐ **Medium** — [Prune the server handle table on removeService](backlog/I370-remove-service-handle-prune.md) · Stale handles after removeService fail later notifies (audit DA-28; Dart side of I086).
 - ☐ **Medium** — [Recover from a failed control-service registration](backlog/I383-recover-from-failed-control-service-registration.md) · A failed eager registration is cached and rethrown by every later call; the server cannot recover (audit M6). · Slice 5 (server and peer)
 - ☐ **Medium** — [Answer a request that arrives with no handler attached](backlog/I384-answer-request-with-no-handler-attached.md) · A read or write with no listener is lost and the central waits out the 30 s ATT timeout (audit M7). · Slice 5 (server and peer)
-- ☐ **Medium** — [Honour the advertising timeout on both platforms](backlog/I385-honour-advertising-timeout-on-both-platforms.md) · iOS ignores it; on Android the radio stops but `isAdvertising` stays true (audit M8). · Slice 2 (scanning and advertising sessions) and slice 4 (native completions)
+- ◐ **Medium** — [Honour the advertising timeout on both platforms](backlog/I385-honour-advertising-timeout-on-both-platforms.md) · iOS ignores it; on Android the radio stops but `isAdvertising` stays true (audit M8). · Dart half fixed in slice 2 (`203732a`: the session times it and the platform is never handed it); the unused native parameter goes in slice 4 (native completions)
 - ☐ **Low** — [Surface server-side PHY events](backlog/I025-gatt-server-phy-events-logging-only.md) · PHY update/read events are logging-only; there's no Dart API.
 - ☐ **Low** — [Detect non-Bluey iOS client disconnect on Android server](backlog/I306-android-server-no-disconnect-on-ios-client-cancel.md) · Detection relies on the native supervision timeout; no mitigation.
 - ☐ **Low** — [Purge stale iOS pending notifications on disconnect](backlog/I315-ios-pending-notification-stale-entries-on-disconnect.md) · The queue keeps entries for centrals that left mid-burst.
-- ☐ **Low** — [Disambiguate Android advertise failures](backlog/I319-android-advertise-error-opaque.md) · Most advertise errors collapse to `bluey-unknown`.
+- ☐ **Low** — [Disambiguate Android advertise failures](backlog/I319-android-advertise-error-opaque.md) · Most advertise errors collapse to `bluey-unknown`, so `AdvertisingFailureReason.notSupported` and `unknown` are never produced. Slice 2 readied the Dart side (ruling R30); what is left is a typed refusal in the platform interface.
 - ☐ **Low** — [Don't wedge the ATT channel on a dropped write](backlog/I342-failure-injection-ios-server-att-wedge.md) · A failure-injected drop never acks, wedging the sequential ATT channel.
-- ☐ **Low** — [Guard advertising state against a rejected restart](backlog/I386-guard-advertising-state-against-rejected-restart.md) · A rejected restart rolls back to `idle` while the radio still advertises (audit L1). · Slice 2 (scanning and advertising sessions)
+- ☑ **Low** — [Guard advertising state against a rejected restart](backlog/I386-guard-advertising-state-against-rejected-restart.md) · A rejected restart rolls back to `idle` while the radio still advertises (audit L1). · Slice 2 (scanning and advertising sessions), fixed in `203732a`
 - ☐ **Low** — [Stop announcing our own outgoing links as clients](backlog/I387-stop-announcing-our-own-outgoing-links-as-clients.md) · Android's server callback can announce a link we opened as a client as a phantom `Client` (audit L2). · Slice 5 (server and peer)
 - ☐ **Low** — [Finish pending work when the Android GATT server is cleaned up](backlog/I390-finish-pending-work-when-android-gatt-server-cleaned-up.md) · `cleanup()` drops pending `addService` callbacks and emits no client disconnects (audit L5). · Slice 5 (server and peer)
 
@@ -181,7 +189,7 @@ Architecture / DDD refinement and test-fixture consistency — no user-visible b
 - ☐ **Medium** — [Move protocol concepts out of the platform enum](backlog/I373-boundary-concept-leaks.md) · `lifecycleEviction` in the BLE-generic enum; exception classification outside the ACL (audit DA-32). · Slice 5 (server and peer)
 - ☐ **Medium** — [Consolidate test doubles onto the fake](backlog/I375-test-double-consolidation.md) · Four diverged hand-rolled mocks, remaining SUT bypasses, legacy boolean seams, fixture duplication (audit DA-38/39, NT-13/14).
 - ☐ **Low** — [Make iOS connection extensions per-connection](backlog/I312-ios-extensions-singleton-asymmetry.md) · iOS uses a const singleton where Android is per-connection.
-- ☐ **Low** — [Express advertise intent, not platform mechanism](backlog/I320-domain-server-names-platform-mechanism.md) · `BlueyServer` names the platform "scan response" slot directly instead of the intent. · Slice 2 (scanning and advertising sessions)
+- ☑ **Low** — [Express advertise intent, not platform mechanism](backlog/I320-domain-server-names-platform-mechanism.md) · `BlueyServer` names the platform "scan response" slot directly instead of the intent. · Slice 2 (scanning and advertising sessions), fixed in `203732a`
 - ☐ **Low** — [Reconcile the two fake requestMtu caps](backlog/I329-fake-mock-requestmtu-inconsistency.md) · Test fixtures disagree on whether to cap MTU at 512.
 - ☐ **Low** — [Shape the fake's disconnected error like the real one](backlog/I330-fake-platform-getmaximumwritelength-exception-shape.md) · `FakeBlueyPlatform` throws a raw `Exception` instead of a `gatt-disconnected`-shaped one.
 - ☐ **Low** — [Extend FakeBleLink model coverage](backlog/I352-fake-ble-link-model-limits.md) · Descriptors not routed over the link, duplicate-UUID trees unsupported, no indication acks, MTU fixed at setup.

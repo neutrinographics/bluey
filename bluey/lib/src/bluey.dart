@@ -9,12 +9,14 @@ import 'api/connection/connection.dart';
 import 'api/connection/connection_assembly.dart';
 import 'api/discovery/discovery_assembly.dart';
 import 'api/discovery/scanner.dart';
+import 'api/gatt_server/advertising_assembly.dart';
 import 'connection/bluey_connection.dart';
 import 'connection/lifecycle_client.dart';
 import 'peer/peer_connection.dart';
 import 'events.dart';
 import 'features/connection/infrastructure/adapters/platform_connection_ports.dart';
 import 'features/discovery/infrastructure/adapters/platform_scanning.dart';
+import 'features/gatt_server/infrastructure/adapters/platform_advertiser.dart';
 import 'features/platform/domain/capabilities.dart';
 import 'features/platform/infrastructure/adapters/platform_capabilities.dart';
 import 'gatt_server/bluey_server.dart';
@@ -117,23 +119,14 @@ class Bluey {
 
   BluetoothState _currentState = BluetoothState.unknown;
 
-  /// Private synchronous constructor. Use [Bluey.create] instead.
-  ///
-  /// The async factory awaits the first non-`unknown` platform state
-  /// before returning, ensuring [currentState] reflects real adapter
-  /// state by the time consumers call factory methods like [server],
-  /// [connect], or [scanner]. The synchronous path used to be public
-  /// but it surfaced a cold-start race where the very first factory
-  /// call could throw `BluetoothUnavailableException` spuriously
-  /// because the cached state hadn't yet been refreshed — making this
-  /// constructor private closes that race off from public consumers.
+  /// Private, so every instance comes from [Bluey.create], which waits for
+  /// the adapter's first real state before a factory call can read it.
   Bluey._({ServerId? localIdentity})
     : _platform = platform.BlueyPlatform.instance,
       _eventBus = BlueyEventBus(),
       _localIdentity = localIdentity {
-    // Seed the cached state synchronously from the platform so the
-    // factory pre-checks (`_requireAdapterOn`) see the adapter's most
-    // recent observation without waiting for the first stream event.
+    // Seeded at once, so `_requireAdapterOn` reads the adapter's latest
+    // state before the stream's first event.
     _currentState = _mapState(_platform.currentState);
     _stateSubscription = _platform.stateStream.listen(
       (state) {
@@ -146,9 +139,7 @@ class Bluey {
           ),
     );
 
-    // Forward native log events into the unified logger stream so that
-    // `bluey.logEvents` is the single, merged surface for both Dart-side
-    // and platform-side records.
+    // So `bluey.logEvents` is the one surface for Dart and native records.
     _platformLogSubscription = _platform.logEvents.listen(
       _logger.injectFromPlatform,
     );
@@ -622,9 +613,7 @@ class Bluey {
     Future<void> attempt() async {
       if (resolved) return;
       if (busy) {
-        // A service-changed event landed while a previous attempt was
-        // still in flight — note it so we re-attempt once busy clears,
-        // rather than dropping the signal.
+        // A service change landed mid-attempt: keep it, for one more try.
         pendingRetry = true;
         return;
       }
@@ -828,8 +817,8 @@ class Bluey {
   /// Returns a [Server] for advertising services and handling requests
   /// from client devices.
   ///
-  /// Returns null on platforms that don't support peripheral role.
-  /// Check [capabilities.canAdvertise] before calling.
+  /// Returns null on platforms that don't support peripheral role (check
+  /// [capabilities.canAdvertise]). Throws [StateError] after [dispose].
   ///
   /// [lifecycleInterval] controls automatic lifecycle management between
   /// Bluey peers. When non-null (the default), the server hosts a hidden
@@ -859,17 +848,30 @@ class Bluey {
   /// ```
   Server? server({Duration? lifecycleInterval = const Duration(seconds: 10)}) {
     _requireAdapterOn();
-    if (!_platform.capabilities.canAdvertise) {
-      return null;
-    }
-    return BlueyServer(
+    final advertising = _advertising.session;
+    if (!_platform.capabilities.canAdvertise) return null;
+    final server = BlueyServer(
       _platform,
       _eventBus,
       lifecycleInterval: lifecycleInterval,
       identity: _localIdentity,
       logger: _logger,
+      advertising: advertising,
+      advertisingStateOf: _advertising.stateOf,
+      advertisingFailureAsException: _advertising.failureAsException,
+      onDisposed: _servers.remove,
     );
+    _servers.add(server);
+    return server;
   }
+
+  final Set<BlueyServer> _servers = {};
+  late final AdvertisingAssembly _advertising = AdvertisingAssembly(
+    advertiser: PlatformAdvertiser(_platform),
+    publisher: _eventBus,
+    log: _logger,
+    now: clock.now,
+  );
 
   /// Construct a peer handle from a known [ServerId].
   ///
@@ -951,22 +953,18 @@ class Bluey {
     await _platformLogSubscription?.cancel();
     await _stateController.close();
     await _discoveryAssembly.dispose();
+    await Future.wait(_servers.toList().map((server) => server.dispose()));
+    await _advertising.dispose();
     await _eventBus.close();
     await _logger.dispose();
   }
 
-  BluetoothState _mapState(platform.BluetoothState platformState) {
-    switch (platformState) {
-      case platform.BluetoothState.unknown:
-        return BluetoothState.unknown;
-      case platform.BluetoothState.unsupported:
-        return BluetoothState.unsupported;
-      case platform.BluetoothState.unauthorized:
-        return BluetoothState.unauthorized;
-      case platform.BluetoothState.off:
-        return BluetoothState.off;
-      case platform.BluetoothState.on:
-        return BluetoothState.on;
-    }
-  }
+  BluetoothState _mapState(platform.BluetoothState platformState) =>
+      switch (platformState) {
+        platform.BluetoothState.unknown => BluetoothState.unknown,
+        platform.BluetoothState.unsupported => BluetoothState.unsupported,
+        platform.BluetoothState.unauthorized => BluetoothState.unauthorized,
+        platform.BluetoothState.off => BluetoothState.off,
+        platform.BluetoothState.on => BluetoothState.on,
+      };
 }

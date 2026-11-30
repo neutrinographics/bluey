@@ -29,12 +29,12 @@ enum AdvertisingFailureReason
   AdvertisingFailureReason notSupported
   AdvertisingFailureReason unknown
 final class AdvertisingStartedEvent extends BlueyEvent
-  AdvertisingStartedEvent({String? name, List<UUID>? services, String? source})
+  AdvertisingStartedEvent({String? name, List<UUID>? services, DateTime? timestamp, String? source})
   String toString()
   final List<UUID>? services
   final String? name
 final class AdvertisingStartingEvent extends BlueyEvent
-  AdvertisingStartingEvent({String? source})
+  AdvertisingStartingEvent({DateTime? timestamp, String? source})
   String toString()
 enum AdvertisingState
   AdvertisingState advertising
@@ -43,10 +43,10 @@ enum AdvertisingState
   AdvertisingState starting
   AdvertisingState stopping
 final class AdvertisingStoppedEvent extends BlueyEvent
-  AdvertisingStoppedEvent({String? source})
+  AdvertisingStoppedEvent({DateTime? timestamp, String? source})
   String toString()
 final class AdvertisingStoppingEvent extends BlueyEvent
-  AdvertisingStoppingEvent({String? source})
+  AdvertisingStoppingEvent({DateTime? timestamp, String? source})
   String toString()
 class AmbiguousAttributeException extends BlueyException
   AmbiguousAttributeException(UUID uuid, int matchCount, {required String attributeKind})

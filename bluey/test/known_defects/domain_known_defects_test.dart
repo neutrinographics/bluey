@@ -47,27 +47,6 @@ void main() {
     bluey = await Bluey.create(localIdentity: TestServerIds.localIdentity);
   });
 
-  group('L1 (I386): advertising state desync', () {
-    test('a rejected re-start does not make stopAdvertising a no-op', () async {
-      // arrange
-      final server = bluey.server()!;
-      await server.startAdvertising(name: 'a');
-      expect(fake.isAdvertising, isTrue);
-      fake.advertisingShouldFail = true;
-
-      // act
-      await expectLater(server.startAdvertising(name: 'b'), throwsA(anything));
-      await server.stopAdvertising();
-
-      // assert
-      expect(
-        fake.isAdvertising,
-        isFalse,
-        reason: 'radio still advertising and can no longer be stopped',
-      );
-    });
-  });
-
   group('M7 (I384): server request with no handler attached', () {
     test('a read with no readRequests listener is answered', () async {
       // arrange

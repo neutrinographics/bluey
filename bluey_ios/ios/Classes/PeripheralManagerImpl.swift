@@ -195,9 +195,7 @@ class PeripheralManagerImplCore<Manager: PeripheralManaging>: NSObject {
                                    "hasName": config.name != nil])
         var advertisement: [String: Any] = [:]
 
-        if let name = config.name {
-            advertisement[CBAdvertisementDataLocalNameKey] = name
-        }
+        if let name = config.name { advertisement[CBAdvertisementDataLocalNameKey] = name }
 
         // I313: CoreBluetooth doesn't expose a separate scan-response slot.
         // We fold scanResponseServiceUuids into the unified advertisement
@@ -211,9 +209,11 @@ class PeripheralManagerImplCore<Manager: PeripheralManaging>: NSObject {
             advertisement[CBAdvertisementDataServiceUUIDsKey] = combinedUuids.map { $0.toCBUUID() }
         }
 
-        // Note: iOS does not support manufacturer data in advertising
-        // config.manufacturerDataCompanyId and config.manufacturerData are ignored
+        // iOS cannot advertise manufacturer data: config.manufacturerData* are ignored.
 
+        // CoreBluetooth refuses a start while advertising, which a hot restart leaves
+        // running; stopping first lets every start advertise the new content.
+        if peripheralManager.isAdvertising { peripheralManager.stopAdvertising() }
         startAdvertisingCompletion = completion
         peripheralManager.startAdvertising(advertisement)
     }
