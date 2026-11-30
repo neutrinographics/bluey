@@ -191,6 +191,7 @@ Architecture / DDD refinement and test-fixture consistency — no user-visible b
 - ☐ **Low** — [Work through the 2026-07-07 MINOR ledger](backlog/I377-audit-minor-ledger.md) · ~30 small API/robustness/DRY fixes, tracked as one sweep against the audit doc.
 - ☑ **Low** — [Give a link its opening phase](backlog/I398-give-a-link-its-opening-phase.md) · Connection's registry, not its `Link` aggregate, raised the event that a link's open began, since a `Link` existed only once the radio answered (a compromise of slice 1). · Fixed before slice 2 in `f087e5a` (plan `superpowers/plans/2026-11-27-link-opening-phase.md`)
 - ☐ **Low** — [Share one iOS translator from platform errors to Bluey's exceptions](backlog/I400-share-one-ios-platform-error-translator.md) · The `bluetooth-unavailable` code is read in four places in the iOS package, one added by the scan-failure work of slice 2.
+- ☐ **Low** — [Let the workspace resolve on Flutter newer than 3.47.2](backlog/I401-let-the-workspace-resolve-on-newer-flutter.md) · The guards' analyzer 12 conflicts with the `test_api` newer Flutter pins, so `flutter pub get` fails past 3.47.2.
 - ☐ **Low** — [Revise the log wording of every context in one pass](backlog/I399-revise-the-log-wording-of-every-context.md) · The words an app reads in log lines are frozen while contexts move, so Connection's lines keep the old state, operation and context words (a compromise of slice 1). · Proposed: one pass after slice 6 (what is left)
 
 ## Shipped
