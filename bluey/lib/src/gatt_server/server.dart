@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../features/gatt_server/domain/advertise_mode.dart';
 import '../peer/peer_client.dart';
 import '../peer/server_id.dart';
 import '../shared/domain/manufacturer_data.dart';
@@ -14,24 +15,6 @@ export 'advertising_state.dart';
 export 'client_address.dart';
 export 'gatt_request.dart';
 export 'hosted_gatt.dart';
-
-/// Advertising mode (Android only).
-///
-/// Controls the advertising interval and power consumption. Honored only on
-/// Android — iOS manages advertising intervals automatically and ignores
-/// this value.
-enum AdvertiseMode {
-  /// Lowest power consumption, ~1000 ms advertising interval. Best for
-  /// background advertising where quick discovery isn't critical.
-  lowPower,
-
-  /// Balanced power consumption, ~250 ms advertising interval.
-  balanced,
-
-  /// Lowest latency, ~100 ms advertising interval. Fastest discovery, highest
-  /// power consumption.
-  lowLatency,
-}
 
 /// A connected client device (from the server's perspective).
 ///

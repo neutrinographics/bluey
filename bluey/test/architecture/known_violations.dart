@@ -101,7 +101,7 @@ const oversized = <String>[
   'lib/src/connection/bluey_connection.dart -> 970 lines',
   'lib/src/connection/lifecycle_client.dart -> 836 lines',
   'lib/src/events.dart -> 390 lines',
-  'lib/src/gatt_server/bluey_server.dart -> 1180 lines',
+  'lib/src/gatt_server/bluey_server.dart -> 1176 lines',
   'lib/src/gatt_server/lifecycle_server.dart -> 413 lines',
   'lib/src/lifecycle.dart -> 364 lines',
   'lib/src/shared/exceptions.dart -> 578 lines',

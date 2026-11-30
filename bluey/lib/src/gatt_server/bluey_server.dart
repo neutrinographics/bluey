@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:bluey_platform_interface/bluey_platform_interface.dart'
     as platform;
 
+import '../features/gatt_server/domain/advertise_mode.dart';
 import '../shared/application/event_publisher.dart';
 import '../shared/domain/bluey_event.dart';
 import '../events.dart';
@@ -1119,16 +1120,11 @@ class BlueyServer implements Server {
 
   platform.PlatformAdvertiseMode _mapAdvertiseModeToPlatform(
     AdvertiseMode mode,
-  ) {
-    switch (mode) {
-      case AdvertiseMode.lowPower:
-        return platform.PlatformAdvertiseMode.lowPower;
-      case AdvertiseMode.balanced:
-        return platform.PlatformAdvertiseMode.balanced;
-      case AdvertiseMode.lowLatency:
-        return platform.PlatformAdvertiseMode.lowLatency;
-    }
-  }
+  ) => switch (mode) {
+    AdvertiseMode.lowPower => platform.PlatformAdvertiseMode.lowPower,
+    AdvertiseMode.balanced => platform.PlatformAdvertiseMode.balanced,
+    AdvertiseMode.lowLatency => platform.PlatformAdvertiseMode.lowLatency,
+  };
 
   platform.PlatformGattStatus _mapGattResponseStatusToPlatform(
     GattResponseStatus status,
