@@ -54,6 +54,46 @@ void main() {
       expect(addSupplementary, throwsUnsupportedError);
     });
 
+    test('keeps the manufacturer bytes it was given, whatever the caller '
+        'later writes to them', () {
+      // arrange
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      final content = AdvertisedContent(
+        manufacturerData: ManufacturerData(ManufacturerData.apple, bytes),
+      );
+
+      // act
+      bytes[0] = 9;
+
+      // assert
+      expect(content.manufacturerData!.data, [1, 2, 3]);
+      expect(
+        content,
+        isNot(
+          AdvertisedContent(
+            manufacturerData: ManufacturerData(ManufacturerData.apple, bytes),
+          ),
+        ),
+      );
+    });
+
+    test('cannot have its manufacturer bytes changed through what it hands '
+        'out', () {
+      // arrange
+      final content = AdvertisedContent(
+        manufacturerData: ManufacturerData(
+          ManufacturerData.apple,
+          Uint8List.fromList([1, 2, 3]),
+        ),
+      );
+
+      // act
+      void write() => content.manufacturerData!.data[0] = 9;
+
+      // assert
+      expect(write, throwsUnsupportedError);
+    });
+
     test('advertises nothing when given nothing', () {
       // arrange
       // act

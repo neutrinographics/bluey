@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 
@@ -24,7 +25,7 @@ final class AdvertisedContent {
       supplementaryServices: Set.unmodifiable(
         supplementaryServices.where((service) => !listed.contains(service)),
       ),
-      manufacturerData: manufacturerData,
+      manufacturerData: _snapshotOf(manufacturerData),
     );
   }
 
@@ -63,6 +64,17 @@ final class AdvertisedContent {
     manufacturerData,
   );
 }
+
+/// A copy no caller can write to, since an app may reuse the bytes it once
+/// gave: compared with what the radio already advertises, a later write to
+/// them would otherwise read as the same content and restart nothing.
+ManufacturerData? _snapshotOf(ManufacturerData? given) => switch (given) {
+  null => null,
+  ManufacturerData(:final companyId, :final data) => ManufacturerData(
+    companyId,
+    Uint8List.fromList(data).asUnmodifiableView(),
+  ),
+};
 
 bool _sameInOrder(List<UUID> a, List<UUID> b) {
   if (a.length != b.length) return false;
