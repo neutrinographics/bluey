@@ -7,6 +7,7 @@ import '../../features/connection/di/connection_module.dart';
 import '../../features/service_explorer/di/service_explorer_module.dart';
 import '../../features/server/di/server_module.dart';
 import '../../features/stress_tests/di/stress_tests_module.dart';
+import '../../features/scan_sharing/di/scan_sharing_module.dart';
 
 final getIt = GetIt.instance;
 
@@ -52,6 +53,7 @@ Future<void> _registerBlueyAndFeatures(ServerId localIdentity) async {
   registerServiceExplorerDependencies(getIt);
   registerServerDependencies(getIt);
   registerStressTestsDependencies(getIt);
+  registerScanSharingDependencies(getIt);
 }
 
 /// Disposes the current [Bluey] instance, resets GetIt, and builds a fresh
@@ -67,7 +69,10 @@ Future<void> _registerBlueyAndFeatures(ServerId localIdentity) async {
 /// Throws [StateError] if called before [setupServiceLocator] has run.
 Future<void> recreateBluey() async {
   final identity = _capturedIdentity;
-  assert(identity != null, 'setupServiceLocator must be called before recreateBluey');
+  assert(
+    identity != null,
+    'setupServiceLocator must be called before recreateBluey',
+  );
 
   // Preserve the notifier — it outlives the GetIt reset.
   final recoveryNotifier = getIt<RecoveryNotifier>();

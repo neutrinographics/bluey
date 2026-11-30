@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'features/scan_sharing/presentation/scan_sharing_screen.dart';
 import 'features/scanner/presentation/scanner_screen.dart';
 import 'features/server/presentation/server_screen.dart';
 
@@ -56,7 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
       extendBody: true,
       body: IndexedStack(
         index: _selectedIndex,
-        children: const [ScannerScreen(), ServerScreen()],
+        children: const [ScannerScreen(), ServerScreen(), ScanSharingScreen()],
       ),
       bottomNavigationBar: _BottomNav(
         selectedIndex: _selectedIndex,
@@ -117,6 +118,12 @@ class _BottomNav extends StatelessWidget {
                     label: 'SERVER',
                     isActive: selectedIndex == 1,
                     onTap: () => onDestinationSelected(1),
+                  ),
+                  _NavItem(
+                    icon: Icons.call_split,
+                    label: 'SHARING',
+                    isActive: selectedIndex == 2,
+                    onTap: () => onDestinationSelected(2),
                   ),
                 ],
               ),
