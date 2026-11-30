@@ -195,7 +195,7 @@ final class AdvertisingSession {
         _radioBusy = false;
         switch (answer) {
           case Left(:final value):
-            _logUnheardStopFailure(value);
+            _logIfTimeLimitStopFailed(value);
             _feed(failed(value));
           case Right():
             _feed(settled);
@@ -204,9 +204,9 @@ final class AdvertisingSession {
     );
   }
 
-  /// A stop the time limit asked for has nobody to answer, so its failure
-  /// would otherwise go unseen.
-  void _logUnheardStopFailure(AdvertisingFailure failure) {
+  /// Every failed radio call passes here, but only a stop the time limit
+  /// asked for has nobody to answer, so its failure would otherwise go unseen.
+  void _logIfTimeLimitStopFailed(AdvertisingFailure failure) {
     if (_advertising.phase case AdvertisingStopping(by: StopCause.timeLimit)) {
       _logUnansweredStopFailure('advertising time limit stop failed', failure);
     }
