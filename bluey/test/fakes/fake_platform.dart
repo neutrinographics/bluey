@@ -49,24 +49,24 @@ base class FakeBlueyPlatform extends BlueyPlatform {
            reportsCentralDisconnects == null
                ? capabilities
                : Capabilities(
-                   platformKind: capabilities.platformKind,
-                   canScan: capabilities.canScan,
-                   canConnect: capabilities.canConnect,
-                   canAdvertise: capabilities.canAdvertise,
-                   canRequestMtu: capabilities.canRequestMtu,
-                   maxMtu: capabilities.maxMtu,
-                   canScanInBackground: capabilities.canScanInBackground,
-                   canAdvertiseInBackground:
-                       capabilities.canAdvertiseInBackground,
-                   canBond: capabilities.canBond,
-                   canRequestPhy: capabilities.canRequestPhy,
-                   canRequestConnectionParameters:
-                       capabilities.canRequestConnectionParameters,
-                   canRequestEnable: capabilities.canRequestEnable,
-                   canAdvertiseManufacturerData:
-                       capabilities.canAdvertiseManufacturerData,
-                   reportsCentralDisconnects: reportsCentralDisconnects,
-                 ),
+                 platformKind: capabilities.platformKind,
+                 canScan: capabilities.canScan,
+                 canConnect: capabilities.canConnect,
+                 canAdvertise: capabilities.canAdvertise,
+                 canRequestMtu: capabilities.canRequestMtu,
+                 maxMtu: capabilities.maxMtu,
+                 canScanInBackground: capabilities.canScanInBackground,
+                 canAdvertiseInBackground:
+                     capabilities.canAdvertiseInBackground,
+                 canBond: capabilities.canBond,
+                 canRequestPhy: capabilities.canRequestPhy,
+                 canRequestConnectionParameters:
+                     capabilities.canRequestConnectionParameters,
+                 canRequestEnable: capabilities.canRequestEnable,
+                 canAdvertiseManufacturerData:
+                     capabilities.canAdvertiseManufacturerData,
+                 reportsCentralDisconnects: reportsCentralDisconnects,
+               ),
        super.impl();
 
   // === Configuration ===
@@ -663,11 +663,12 @@ base class FakeBlueyPlatform extends BlueyPlatform {
       // server-side handle is a different numbering space). First
       // instance wins — the link fixture does not model duplicate-UUID
       // trees.
-      final clientHandle = link
-          .central
-          ._deviceStates[link.deviceId]
-          ?.charHandlesByUuid[charUuid.toLowerCase()]
-          ?.firstOrNull;
+      final clientHandle =
+          link
+              .central
+              ._deviceStates[link.deviceId]
+              ?.charHandlesByUuid[charUuid.toLowerCase()]
+              ?.firstOrNull;
       link.central.simulateNotification(
         deviceId: link.deviceId,
         characteristicUuid: charUuid,
@@ -1565,8 +1566,8 @@ base class FakeBlueyPlatform extends BlueyPlatform {
         await _closeDeviceStreams(deviceId);
         _tearDownLink(deviceId, connection);
         if (connection == null && !hadStreams) return;
-        _secondDisconnectSignals[deviceId] = () =>
-            _reportState(deviceId, PlatformConnectionState.disconnected);
+        _secondDisconnectSignals[deviceId] =
+            () => _reportState(deviceId, PlatformConnectionState.disconnected);
     }
   }
 
@@ -1979,9 +1980,8 @@ base class FakeBlueyPlatform extends BlueyPlatform {
         } else {
           final completer = Completer<void>();
           _parkedWrites.putIfAbsent(deviceId, () => []).add(completer);
-          _stateFor(
-            deviceId,
-          ).charValuesByHandle[characteristicHandle] = Uint8List.fromList(value);
+          _stateFor(deviceId).charValuesByHandle[characteristicHandle] =
+              Uint8List.fromList(value);
           return completer.future;
         }
       }
@@ -2463,12 +2463,31 @@ base class FakeBlueyPlatform extends BlueyPlatform {
   /// rollback path in [BlueyServer.startAdvertising].
   bool advertisingShouldFail = false;
 
+  Completer<void>? _heldStartAdvertising;
+
+  /// Arranges for the next [startAdvertising] to wait until
+  /// [releaseHeldStartAdvertising], so a test can act while a start is in
+  /// flight.
+  void holdNextStartAdvertising() {
+    _heldStartAdvertising = Completer<void>();
+  }
+
+  /// Lets a start held by [holdNextStartAdvertising] go on.
+  void releaseHeldStartAdvertising() {
+    final held = _heldStartAdvertising;
+    if (held == null) throw StateError('No held startAdvertising to release');
+    _heldStartAdvertising = null;
+    held.complete();
+  }
+
   @override
   Future<void> startAdvertising(PlatformAdvertiseConfig config) async {
+    await _heldStartAdvertising?.future;
     if (advertisingShouldFail) {
       advertisingShouldFail = false;
       throw StateError('fake: startAdvertising rejected');
     }
+    _applyFaultRules(FakeOp.startAdvertising);
     _isAdvertising = true;
     _advertiseConfig = config;
   }
@@ -2526,12 +2545,13 @@ base class FakeBlueyPlatform extends BlueyPlatform {
     if (central == null) {
       throw Exception('Central not connected: $centralId');
     }
-    final charUuid = _localHandleByCharUuid.entries
-        .firstWhere(
-          (e) => e.value == characteristicHandle,
-          orElse: () => const MapEntry('', 0),
-        )
-        .key;
+    final charUuid =
+        _localHandleByCharUuid.entries
+            .firstWhere(
+              (e) => e.value == characteristicHandle,
+              orElse: () => const MapEntry('', 0),
+            )
+            .key;
     serverNotifyCalls.add(
       ServerNotifyCall(
         centralId: centralId,
@@ -2586,12 +2606,13 @@ base class FakeBlueyPlatform extends BlueyPlatform {
     if (central == null) {
       throw Exception('Central not connected: $centralId');
     }
-    final charUuid = _localHandleByCharUuid.entries
-        .firstWhere(
-          (e) => e.value == characteristicHandle,
-          orElse: () => const MapEntry('', 0),
-        )
-        .key;
+    final charUuid =
+        _localHandleByCharUuid.entries
+            .firstWhere(
+              (e) => e.value == characteristicHandle,
+              orElse: () => const MapEntry('', 0),
+            )
+            .key;
     serverNotifyCalls.add(
       ServerNotifyCall(
         centralId: centralId,
@@ -2827,8 +2848,7 @@ class FakeBleLink {
             handle: 0,
           ),
       ],
-      includedServices:
-          service.includedServices.map(_asRemoteService).toList(),
+      includedServices: service.includedServices.map(_asRemoteService).toList(),
     );
   }
 }
@@ -2851,6 +2871,7 @@ enum FakeOp {
   connect,
   disconnect,
   stopScan,
+  startAdvertising,
   stopAdvertising,
   closeServer,
   discoverServices,
