@@ -27,6 +27,7 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
   bool _failNextStop = false;
   bool _holdNextStart = false;
   Completer<void>? _heldStart;
+  int _outagesSeen = 0;
 
   /// How many times a start was asked for.
   int get startsAsked => _asks.length;
@@ -48,8 +49,12 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
     _asks.add(ask);
     if (_holdNextStart) {
       _holdNextStart = false;
+      final outagesBefore = _outagesSeen;
       final held = _heldStart = Completer<void>();
       await held.future;
+      if (_outagesSeen != outagesBefore) {
+        return const Left(AdvertisingRadioUnavailable());
+      }
     }
     final refusal = _refuseNextStart;
     if (refusal != null) {
@@ -96,7 +101,10 @@ class InMemoryAdvertiser implements Advertiser, AdvertiserHarness {
   }
 
   @override
+  /// A start held across it settles as refused, as a radio that went away
+  /// does not go on to advertise.
   void outage(RadioOutage outage) {
+    _outagesSeen++;
     _advertising = null;
     _outages.add(outage);
   }
